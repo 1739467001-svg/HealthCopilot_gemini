@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --cockpit-canvas: #f7f6f2;
+  --cockpit-card: #ffffff;
+  --cockpit-border: #e6e3dc;
+  --cockpit-text: #0f172a;
+  --cockpit-muted: #64748b;
+  --medical-blue: #073a78;
+  --medical-teal: #0d9488;
+}
+
+.dark {
+  --cockpit-canvas: #0e1525;
+  --cockpit-card: #162033;
+  --cockpit-border: #24324b;
+  --cockpit-text: #f1f5f9;
+  --cockpit-muted: #94a3b8;
+  --medical-blue: #38bdf8;
+  --medical-teal: #14b8a6;
+}
+
+@layer base {
+  html {
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    background-color: var(--cockpit-canvas);
+    color: var(--cockpit-text);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* 细腻滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.7);
+}

@@ -1,0 +1,278 @@
+export type DataTier = 'L1_BASE' | 'L2_WATCH' | 'L3_MEDICAL';
+export type ViewportMode = 'car_landscape' | 'mobile_portrait';
+export type ModelTier = '10B_STANDARD' | '30B_PRO';
+export type QuantTier = '3B_INT4' | '7B_INT4' | '10B_XCCP2';
+export type DrivingMode = 'normal_cruise' | 'high_load' | 'extreme_hr';
+export type FaceProfileMode = 'primary_driver' | 'family_member';
+export type ThemeMode = 'light' | 'dark';
+export type NavTab = 'overview' | 'trip_report' | 'trends_sources' | 'voice_chat';
+export type ScenarioId = 'S1' | 'S2' | 'S3' | 'S4';
+
+/** 单秒或采样生理时序数据点（完全兼容 example.csv） */
+export interface SignalPoint {
+  sec: number;                  // 0, 1, 2...
+  timestamp: string;            // "00:00:00"
+  hr: number | null;            // 心率 (bpm)
+  rr: number | null;            // 独立呼吸率 (次/分)，example.csv 为 null
+  meanNN: number | null;        // ms
+  sdnn: number | null;          // ms
+  rmssd: number | null;         // ms
+  sqi?: number;                 // 信号质量 0~1
+  isColdStart?: boolean;        // 是否属于 0-30s 冷启动区
+  coldStartPhase?: 'empty' | 'ramp_up' | 'stable';
+  isFrozen?: boolean;           // 是否检测到局部帧冻结
+  frozenChannel?: string[];     // 冻结的通道列表
+}
+
+/** 冻结帧区间描述 */
+export interface FrozenSegment {
+  channel: 'hr' | 'meanNN' | 'rmssd';
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  value: number;
+}
+
+/** 信号前置质控诊断结果（SOC 快路径） */
+export interface SignalQualityReport {
+  totalPoints: number;
+  validHrCount: number;
+  hrCoveragePct: number;        // e.g. 94.5
+  validRmssdCount: number;
+  rmssdCoveragePct: number;
+  hasRespiratoryChannel: boolean;
+  validRrCount: number;
+  rrCoveragePct: number;
+  coldStartEmptyEndSec: number; // e.g. 9 (前10s空值: 0-9s)
+  coldStartFilterSec: number;   // 默认 30s
+  meanHrValid: number | null;   // 有效段均值
+  minHrValid: number | null;
+  maxHrValid: number | null;
+  meanRmssdValid: number | null;
+  meanSdnnValid: number | null;
+  meanRrValid: number | null;
+  frozenFrameCount: number;     // 心率通道冻结帧秒数
+  frozenFramePct: number;
+  frozenSegments: FrozenSegment[];
+  hrFrozenSegments: FrozenSegment[];
+  phaseLagSec: number | null;   // HR 与 60000/MeanNN 的互相关滞后秒数（如 22s）
+  phaseLagCorrelation: number | null;
+  rmssdExceedsEcgNorm: boolean; // RMSSD > 75ms 时提示 PRV 短窗不可直接对标 ECG 5分钟常模
+  avgSqi: number;
+  diagnostics: string[];
+}
+
+/** 华为手表多源融合摘要 */
+export interface WatchExportData {
+  deviceName: string;
+  syncWindowDays: number;
+  lastSyncHoursAgo: number;     // 用于时间衰减系数 alpha(t) = exp(-lambda * t_days)
+  avgSleepHours: number;        // 夜间平均睡眠时长
+  deepSleepPct: number;
+  minSpo2Pct: number;           // 夜间最低血氧
+  avgSpo2Pct: number;
+  nightHrBpm: number;           // 夜间静息心率
+  dayNightHrDiffBpm: number;    // 昼夜心率差值
+  morningSkinTempDeltaC: number;// 晨间皮温较基线偏移 (°C)
+  dailyStepsAvg: number;
+  watchOffsetBpm: number;       // 同车配对偏倚校准值 (如 -1.2 bpm)
+  homeBpSystolic?: number;      // 家庭袖带晨起收缩压均值 (mmHg)
+  homeBpDiastolic?: number;     // 家庭袖带晨起舒张压均值 (mmHg)
+}
+
+/** 用户多乘员隔离健康档案（FACE ID 绑定） */
+export interface UserProfile {
+  faceId: string;
+  name: string;
+  roleLabel: string;            // 如 "主驾" / "家庭成员"
+  age: number;
+  gender: 'M' | 'F';
+  baselineDays: number;         // 已累计有效基线天数（<7 天处于建档冷启动）
+  baselineHR: number;           // 个人静息心率基线 (bpm)
+  baselineRMSSD: number;        // 个人 PRV 基线 (ms)
+  baselineRR?: number;          // 个人呼吸基线 (次/分)
+  watchConnected: boolean;      // 默认是否接入华为手表
+  watchOffsetBpm?: number;      // 同车配对偏倚校准值
+  watchData?: WatchExportData;
+  medicalHistory: string[];     // 如 ["高血压", "轻度脂肪肝"]
+  medications: string[];        // 如 ["氨氯地平（降压药）"]
+  checkupReport?: {
+    uploadDate: string;
+    fileName: string;
+    hospital: string;
+    extractedFindings: {
+      item: string;
+      value: string;
+      status: 'normal' | 'high' | 'attention';
+    }[];
+  };
+}
+
+/** 双轨一致性评分详细拆解 */
+export interface DualTrackScoreBreakdown {
+  isColdStartBuilding: boolean;
+  baselineDays: number;
+  baseSkeletonScore: number | null;   // S_base
+  rawWatchResidual: number;           // R_adv (裁剪前)
+  clippedWatchResidual: number;       // Clip(R_adv, -10, +10)
+  alphaConfidence: number;            // alpha in [0, 1]
+  effectiveWatchDelta: number;        // alpha * Clip(R_adv, -10, +10)
+  finalScore: number | null;          // S_total
+  coverageUnlocked: number;           // 解锁模块数
+  coverageTotal: number;              // 总模块数 (6)
+  coverageText: string;               // 如 "4/6 核心模块"
+  baseComponents: {
+    label: string;
+    score: number;
+    weight: number;
+    detail: string;
+  }[];
+  residualReasons: {
+    factor: string;
+    delta: number;
+    detail: string;
+  }[];
+  highRiskBypassAlerts: {
+    title: string;
+    level: 'high' | 'medium';
+    detail: string;
+    action: string;
+  }[];
+  hrDeltaPct: number | null;
+  rmssdDeltaPct: number | null;
+  recoveryDirection: 'improving' | 'stable' | 'needs_rest' | 'building';
+  recoveryLabel: string;
+}
+
+/** 单个微体检模块输出 */
+export interface HealthModuleCard {
+  id: 'cardio' | 'fatigue' | 'autonomic' | 'respiration' | 'sleep' | 'chronic_special';
+  title: string;
+  unlocked: boolean;
+  unlockHint?: string;
+  tierSource: '车端 OMS' | '车端 + 手表' | '多源 + 病史';
+  status: 'optimal' | 'normal' | 'attention' | 'building';
+  primaryMetric: string;
+  secondaryMetric?: string;
+  summary: string;
+  disclaimer?: string;
+}
+
+/** 医学指南引用片段 */
+export interface GuidelineSnippet {
+  id: string;
+  title: string;
+  organization: string;
+  year: number;
+  category: 'hypertension' | 'fatigue' | 'sleep' | 'respiration' | 'metabolic' | 'prv_methodology';
+  excerpt: string;
+  recommendation: string;
+}
+
+/** 安全门控单条审计记录 */
+export interface SafetyAuditEvent {
+  id: string;
+  timestamp: string;
+  triggerType: 'input_gate' | 'output_gate' | 'f2_check' | 'chat_agents' | 'soc_fast_path';
+  matchedKeywords: string[];
+  originalSnippet: string;
+  actionTaken: string;
+}
+
+/** 六类安全门控检查结果 */
+export interface SafetyCheckResult {
+  passed: boolean;
+  intercepted: boolean;
+  matchedRedLines: string[];
+  sanitizedText: string;
+  gates: {
+    key: string;
+    label: string;
+    status: 'passed' | 'intercepted' | 'active';
+    detail: string;
+  }[];
+  f2FactualityScore: number;
+  f2FaithfulnessScore: number;
+}
+
+/** 四段式受控大模型报告 */
+export interface StructuredAIReport {
+  generatedBy: ModelTier;
+  latencyMs: number;
+  facts: string;
+  possibleCauses: string[];
+  actionableAdvice: {
+    text: string;
+    citationId?: string;
+    citation?: string;
+  }[];
+  medicalBoundary: string;
+  guidelineIds: string[];
+  safetyAudit: {
+    f2FactualityScore: number;
+    f2FaithfulnessScore: number;
+    gatesPassed: string[];
+    interceptedCount: number;
+  };
+}
+
+/** 多周期趋势数据 */
+export interface MultiPeriodTrends {
+  daily: { label: string; hr: number; rmssd: number; baselineHr: number; watchHr?: number }[];
+  weekly: { label: string; hr: number; rmssd: number; baselineHr: number; sleepHours?: number }[];
+  monthly: { label: string; hr: number; rmssd: number; baselineHr: number; sleepHours?: number }[];
+  circadian24h: { hour: string; hr: number; normalLow: number; normalHigh: number }[];
+}
+
+/** 完整演示剧本包 */
+export interface DemoScenario {
+  id: ScenarioId;
+  shortTitle: string;
+  label: string;
+  subtitle: string;
+  tier: DataTier;
+  tripDate: string;
+  tripTimeRange: string;
+  tripDurationMin: number;
+  tripRoute: string;
+  cabinTempC: number;
+  outsideWeather: string;
+  aqiText: string;
+  weatherTip: string;
+  user: UserProfile;
+  signals: SignalPoint[];
+  trends: MultiPeriodTrends;
+  presetQuestions: {
+    tag: string;
+    text: string;
+    isRedLineTest?: boolean;
+  }[];
+  aiReportTemplates: Record<ModelTier, StructuredAIReport>;
+}
+
+/** 大模型运行配置（默认内置兜底模式，支持国产大模型 OpenAI 兼容 API） */
+export type LLMMode = 'fallback' | 'api';
+export type LLMProviderPreset = 'qwen' | 'deepseek' | 'custom';
+
+export interface LLMConfig {
+  mode: LLMMode;
+  provider: LLMProviderPreset;
+  baseUrl: string;
+  apiKey: string;
+  modelName: string;
+}
+
+/** 问答对话消息 */
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  isStreaming?: boolean;
+  modelLabel?: string;
+  latencyMs?: number;
+  safetyIntercepted?: boolean;
+  matchedRedLines?: string[];
+  citations?: string[];
+  f2Score?: { factuality: number; faithfulness: number };
+}

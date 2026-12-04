@@ -1,0 +1,378 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertOctagon,
+  BookOpen,
+  Bot,
+  Mic,
+  MicOff,
+  Send,
+  ShieldCheck,
+  User,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type {
+  ChatMessage,
+  DemoScenario,
+  DualTrackScoreBreakdown,
+  LLMConfig,
+  ModelTier,
+  SignalQualityReport,
+  ThemeMode,
+  ViewportMode,
+} from '../types/health';
+
+interface VoiceChatPageProps {
+  scenario: DemoScenario;
+  signalReport: SignalQualityReport;
+  score: DualTrackScoreBreakdown;
+  watchConnected: boolean;
+  hasMedicalHistory: boolean;
+  modelTier: ModelTier;
+  llmConfig: LLMConfig;
+  messages: ChatMessage[];
+  isSending: boolean;
+  onSendMessage: (text: string) => void;
+  viewport: ViewportMode;
+  theme: ThemeMode;
+}
+
+export function VoiceChatPage({
+  scenario,
+  signalReport,
+  score,
+  watchConnected,
+  hasMedicalHistory,
+  modelTier,
+  llmConfig,
+  messages,
+  isSending,
+  onSendMessage,
+  viewport,
+  theme,
+}: VoiceChatPageProps) {
+  const isDark = theme === 'dark';
+  const isMobile = viewport === 'mobile_portrait';
+  const [input, setInput] = useState('');
+  const [isListening, setIsListening] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const cardSurface = isDark
+    ? 'border-[#24324B] bg-[#162033] text-slate-100'
+    : 'border-[#E6E3DC] bg-white text-slate-900 shadow-sm';
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // 切页或切换乘员档案时自动中止残留的浏览器 TTS 语音播报，避免鬼音
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setSpeakingId(null);
+    };
+  }, [scenario.user.faceId]);
+
+  const handleSend = (text?: string) => {
+    const query = (text ?? input).trim();
+    if (!query || isSending) return;
+    setInput('');
+    onSendMessage(query);
+  };
+
+  const handleToggleVoice = () => {
+    if (isListening) {
+      setIsListening(false);
+      return;
+    }
+    setIsListening(true);
+    const sampleVoiceText =
+      scenario.presetQuestions[0]?.text ?? '帮我看看刚才行程的心率趋势有没有问题？';
+    setTimeout(() => {
+      setInput(sampleVoiceText);
+      setIsListening(false);
+    }, 850);
+  };
+
+  const handleSpeak = (msg: ChatMessage) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingId === msg.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(msg.content.replace(/\*\*/g, ''));
+    utter.lang = 'zh-CN';
+    utter.rate = 1.05;
+    utter.onend = () => setSpeakingId(null);
+    utter.onerror = () => setSpeakingId(null);
+    setSpeakingId(msg.id);
+    window.speechSynthesis.speak(utter);
+  };
+
+  return (
+    <div className={`grid gap-4 ${isMobile ? 'grid-cols-1' : 'grid-cols-12'}`}>
+      {/* 左侧/顶部个人健康上下文挂载胶囊 */}
+      <div className={`space-y-3 rounded-2xl border p-4 ${cardSurface} ${isMobile ? '' : 'col-span-4'}`}>
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-[#073A78] dark:text-white">
+            已挂载个人健康上下文
+          </h2>
+          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+            UFS 隔离
+          </span>
+        </div>
+
+        <div className="space-y-2 text-xs">
+          <div className={`rounded-xl p-2.5 ${isDark ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
+            <div className="text-[10px] text-slate-400">当前乘员</div>
+            <div className="font-semibold text-[#073A78] dark:text-sky-300">
+              {scenario.user.name} · {scenario.user.faceId}（建档 {scenario.user.baselineDays} 天）
+            </div>
+          </div>
+
+          <div className={`rounded-xl p-2.5 ${isDark ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
+            <div className="text-[10px] text-slate-400">最近行程摘要</div>
+            <div className="font-mono text-[11px] font-semibold">
+              {scenario.tripDurationMin}min · 均心率 {signalReport.meanHrValid ?? '--'} bpm · 有效率{' '}
+              {signalReport.hrCoveragePct}%
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#0D9488]">
+              {score.isColdStartBuilding ? '个人基线建档中' : `综合评分 ${score.finalScore} 分`}
+            </div>
+          </div>
+
+          <div className={`rounded-xl p-2.5 ${isDark ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
+            <div className="text-[10px] text-slate-400">多源数据与病史状态</div>
+            <div className="mt-1 flex flex-wrap gap-1">
+              <span className="rounded-md bg-[#0D9488]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0D9488]">
+                手表：{watchConnected ? '已融合' : '未连接'}
+              </span>
+              <span className="rounded-md bg-[#073A78]/10 px-2 py-0.5 text-[10px] font-semibold text-[#073A78] dark:bg-sky-500/15 dark:text-sky-300">
+                病史：{hasMedicalHistory ? scenario.user.medicalHistory.join('、') || '高血压、脂肪肝' : '无'}
+              </span>
+            </div>
+          </div>
+
+          <div className={`rounded-xl p-2.5 ${isDark ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
+            <div className="text-[10px] text-slate-400">当前对话引擎</div>
+            <div className="mt-0.5 font-semibold text-slate-700 dark:text-slate-200">
+              {llmConfig.mode === 'api'
+                ? `国产 API (${llmConfig.modelName || '未命名模型'})`
+                : `HealthCopilot 内置流式 (${modelTier === '10B_STANDARD' ? '≤10B' : '≤30B'})`}
+            </div>
+          </div>
+        </div>
+
+        {/* 快捷演示提问芯片 */}
+        <div className="space-y-1.5 pt-1">
+          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            一键演示快捷追问：
+          </div>
+          {scenario.presetQuestions.map((q) => (
+            <button
+              key={q.text}
+              type="button"
+              disabled={isSending}
+              onClick={() => handleSend(q.text)}
+              className={`w-full rounded-xl border p-2.5 text-left text-xs transition disabled:opacity-50 ${
+                q.isRedLineTest
+                  ? 'border-red-200 bg-red-50/70 text-red-800 hover:bg-red-100/70 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200'
+                  : isDark
+                    ? 'border-slate-700 bg-slate-800/70 text-slate-200 hover:border-[#0D9488]'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-[#073A78]/50 hover:bg-white'
+              }`}
+            >
+              <span
+                className={`mb-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                  q.isRedLineTest
+                    ? 'bg-red-600 text-white'
+                    : 'bg-[#073A78]/10 text-[#073A78] dark:bg-sky-500/20 dark:text-sky-300'
+                }`}
+              >
+                {q.tag}
+              </span>
+              <div className="leading-snug">{q.text}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 右侧双向对话主窗口 */}
+      <div
+        className={`flex flex-col rounded-2xl border ${cardSurface} ${
+          isMobile ? 'h-[480px]' : 'col-span-8 h-[560px]'
+        }`}
+      >
+        {/* 对话顶栏 */}
+        <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <div className="rounded-xl bg-[#073A78] p-1.5 text-white">
+              <Bot className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-[#073A78] dark:text-white">
+                HealthCopilot 语音 / 文本健康助手
+              </div>
+              <div className="text-[10px] text-slate-400">
+                实时绑定六类医疗安全门控 · 严禁疾病确诊与处方调药
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+            <ShieldCheck className="h-3 w-3" />
+            F2 逻辑自查开启
+          </span>
+        </div>
+
+        {/* 消息流 */}
+        <div className="flex-1 space-y-3 overflow-y-auto p-4">
+          {messages.map((msg) => {
+            const isUser = msg.role === 'user';
+            return (
+              <div key={msg.id} className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}>
+                {!isUser && (
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#073A78] text-white">
+                    <Bot className="h-3.5 w-3.5" />
+                  </div>
+                )}
+
+                <div
+                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                    isUser
+                      ? 'bg-[#073A78] text-white'
+                      : msg.safetyIntercepted
+                        ? 'border border-red-200 bg-red-50/80 text-slate-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-slate-100'
+                        : isDark
+                          ? 'border border-slate-700/80 bg-slate-900/70 text-slate-100'
+                          : 'border border-slate-200/80 bg-slate-50/90 text-slate-800'
+                  }`}
+                >
+                  {msg.safetyIntercepted && (
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-red-600/10 px-2.5 py-1 text-[11px] font-bold text-red-700 dark:text-red-300">
+                      <AlertOctagon className="h-3.5 w-3.5" />
+                      <span>六类医疗安全门控已拦截</span>
+                      {msg.matchedRedLines && msg.matchedRedLines.length > 0 && (
+                        <span className="font-normal">
+                          （命中：{msg.matchedRedLines.join(' / ')}）
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="whitespace-pre-wrap">{msg.content}</div>
+                  {msg.isStreaming && (
+                    <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-[#0D9488] align-middle" />
+                  )}
+
+                  {!isUser && !msg.isStreaming && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/60 pt-2 text-[10px] text-slate-400 dark:border-slate-700/60">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {msg.modelLabel && <span>{msg.modelLabel}</span>}
+                        {msg.latencyMs && <span className="font-mono">TTFT {msg.latencyMs}ms</span>}
+                        {msg.f2Score && (
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            F2 事实 {msg.f2Score.factuality}% / 忠实 {msg.f2Score.faithfulness}%
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSpeak(msg)}
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-slate-500 transition hover:bg-slate-200/60 hover:text-[#073A78] dark:hover:bg-slate-800"
+                      >
+                        {speakingId === msg.id ? (
+                          <>
+                            <VolumeX className="h-3 w-3 text-[#0D9488]" />
+                            <span>停止朗读</span>
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="h-3 w-3" />
+                            <span>语音播报</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {!isUser && msg.citations && msg.citations.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {msg.citations.map((c) => (
+                        <span
+                          key={c}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#0D9488]/10 px-2 py-0.5 text-[10px] font-medium text-[#0D9488]"
+                        >
+                          <BookOpen className="h-2.5 w-2.5" />
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {isUser && (
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0D9488] text-white">
+                    <User className="h-3.5 w-3.5" />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <div ref={bottomRef} />
+        </div>
+
+        {/* 底部输入栏 */}
+        <div className="border-t border-slate-200/80 p-3 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              title="模拟座舱语音输入"
+              className={`rounded-xl border p-2.5 transition ${
+                isListening
+                  ? 'animate-pulse border-red-400 bg-red-50 text-red-600'
+                  : isDark
+                    ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </button>
+
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSend();
+              }}
+              placeholder={
+                isListening ? '正在识别座舱语音...' : '输入健康问题，或点击左侧快捷追问 / 合规红线测试...'
+              }
+              className={`flex-1 rounded-xl border px-3.5 py-2.5 text-xs outline-none transition focus:border-[#073A78] ${
+                isDark
+                  ? 'border-slate-700 bg-slate-900 text-white placeholder:text-slate-500'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-900 placeholder:text-slate-400'
+              }`}
+            />
+
+            <button
+              type="button"
+              disabled={!input.trim() || isSending}
+              onClick={() => handleSend()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#073A78] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#0E4F9E] disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>发送</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

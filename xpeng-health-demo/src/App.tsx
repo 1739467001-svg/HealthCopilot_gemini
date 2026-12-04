@@ -1,0 +1,615 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
+import { DEMO_SCENARIOS } from './data/scenarios';
+import { FAMILY_MEMBER_SCENARIO } from './data/familyMemberScenario';
+import { processSignals } from './engine/signalProcessor';
+import { buildHealthModuleCards, computeDualTrackScore } from './engine/consistencyScorer';
+import { createAuditEvent } from './engine/safetyGuard';
+import { loadLLMConfig, streamHealthCompletion } from './services/llmService';
+import { PresenterBar } from './components/PresenterBar';
+import { DeviceFrame, type SocActionRecord } from './components/DeviceFrame';
+import { OverviewPage } from './components/OverviewPage';
+import { TripReportPage } from './components/TripReportPage';
+import { TrendsSourcesPage } from './components/TrendsSourcesPage';
+import { VoiceChatPage } from './components/VoiceChatPage';
+import { TechInspector } from './components/TechInspector';
+import { LLMSettingsModal } from './components/LLMSettingsModal';
+import type {
+  ChatMessage,
+  DemoScenario,
+  DrivingMode,
+  FaceProfileMode,
+  LLMConfig,
+  ModelTier,
+  NavTab,
+  QuantTier,
+  SafetyAuditEvent,
+  ScenarioId,
+  ThemeMode,
+  ViewportMode,
+} from './types/health';
+
+function createWelcomeMessage(sc: DemoScenario): ChatMessage {
+  return {
+    id: `welcome_${sc.user.faceId}_${sc.id}`,
+    role: 'assistant',
+    content: `您好，${sc.user.name}！我是车端 HealthCopilot 健康管家。已为您本地挂载 ${sc.user.faceId} 档案与本次 ${sc.tripDurationMin} 分钟行程数据（全程端侧离线，不上云）。您可以询问本次心率/PRV 趋势原因，或点击左侧「合规红线测试」体验六类医疗安全门控拦截。`,
+    timestamp: '刚刚',
+    modelLabel: 'HealthCopilot 端侧医疗引擎',
+    f2Score: { factuality: 99, faithfulness: 99 },
+  };
+}
+
+export default function App() {
+  const [scenarioId, setScenarioId] = useState<ScenarioId>('S2');
+  const [faceProfile, setFaceProfile] = useState<FaceProfileMode>('primary_driver');
+  const [drivingMode, setDrivingMode] = useState<DrivingMode>('normal_cruise');
+  const [viewport, setViewport] = useState<ViewportMode>('car_landscape');
+  const [modelTier, setModelTier] = useState<ModelTier>('10B_STANDARD');
+  const [quantTier, setQuantTier] = useState<QuantTier>('10B_XCCP2');
+  const [theme, setTheme] = useState<ThemeMode>('light');
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [presenterCollapsed, setPresenterCollapsed] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  // 动态交互状态：主驾手表开关、断流模拟天数、体检报告导入覆盖（与家庭成员完全隔离）
+  const [watchConnected, setWatchConnected] = useState<boolean>(DEMO_SCENARIOS.S2.user.watchConnected);
+  const [watchOfflineDays, setWatchOfflineDays] = useState<number>(0);
+  const [importedMedicalOverride, setImportedMedicalOverride] = useState<boolean>(false);
+  const [profileSwitchToast, setProfileSwitchToast] = useState<string | null>(null);
+
+  // SOC 快路径联动恢复状态与空调温度联动
+  const [executedSocActions, setExecutedSocActions] = useState<string[]>([]);
+  const [cabinTempOverride, setCabinTempOverride] = useState<number | null>(null);
+
+  // 国产大模型 API 配置、弹窗与流式兜底轻提示
+  const [llmConfig, setLlmConfig] = useState<LLMConfig>(() => loadLLMConfig());
+  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+
+  // 行程报告重新生成 & 双向问答流式状态 + AbortController 防止切场景串台
+  const [isRegenerating, setIsRegenerating] = useState(false);
+  const [streamingFactsPreview, setStreamingFactsPreview] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
+    createWelcomeMessage(DEMO_SCENARIOS.S2),
+  ]);
+  const [isSending, setIsSending] = useState(false);
+
+  // 透视面板实时遥测（TTFT、总耗时、安全审计日志）
+  const [lastTtftMs, setLastTtftMs] = useState<number>(620);
+  const [lastTotalMs, setLastTotalMs] = useState<number>(1180);
+  const [auditLogs, setAuditLogs] = useState<SafetyAuditEvent[]>([]);
+
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const reportAbortRef = useRef<AbortController | null>(null);
+
+  const isFamilyMode = faceProfile === 'family_member';
+  const scenario = isFamilyMode ? FAMILY_MEMBER_SCENARIO : DEMO_SCENARIOS[scenarioId];
+  const watchAvailable = !isFamilyMode && !!scenario.user.watchData;
+  const effectiveWatchConnected = watchAvailable && watchConnected;
+  const effectiveHasMedical = !isFamilyMode && (scenario.user.medicalHistory.length > 0 || importedMedicalOverride);
+  const effectiveCabinTemp = cabinTempOverride ?? scenario.cabinTempC;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+      reportAbortRef.current?.abort();
+    };
+  }, []);
+
+  const showFallbackToast = (reason: string) => {
+    setFallbackNotice(reason);
+    window.setTimeout(() => {
+      setFallbackNotice((curr) => (curr === reason ? null : curr));
+    }, 5200);
+  };
+
+  const showProfileToast = (msg: string) => {
+    setProfileSwitchToast(msg);
+    window.setTimeout(() => {
+      setProfileSwitchToast((curr) => (curr === msg ? null : curr));
+    }, 3600);
+  };
+
+  // 切换 S1–S4 剧本（自动切回主驾档案）
+  const handleSelectScenario = (nextId: ScenarioId) => {
+    chatAbortRef.current?.abort();
+    reportAbortRef.current?.abort();
+    setIsSending(false);
+    setIsRegenerating(false);
+    setStreamingFactsPreview(null);
+
+    const nextScenario = DEMO_SCENARIOS[nextId];
+    setFaceProfile('primary_driver');
+    setScenarioId(nextId);
+    setWatchConnected(nextScenario.user.watchConnected);
+    setWatchOfflineDays(0);
+    setImportedMedicalOverride(nextScenario.user.medicalHistory.length > 0);
+    setCabinTempOverride(null);
+    setMessages([createWelcomeMessage(nextScenario)]);
+    setLastTtftMs(nextScenario.aiReportTemplates[modelTier].latencyMs);
+    showProfileToast(
+      `已切换至 ${nextScenario.user.name}（${nextScenario.user.faceId}）本地 UFS 隔离档案`
+    );
+  };
+
+  // 切换 FACE ID 乘员（主驾 vs 家庭成员张先生，严格隔离绝不污染主驾状态）
+  const handleChangeFaceProfile = (nextFace: FaceProfileMode) => {
+    if (nextFace === faceProfile) return;
+    chatAbortRef.current?.abort();
+    reportAbortRef.current?.abort();
+    setIsSending(false);
+    setIsRegenerating(false);
+    setStreamingFactsPreview(null);
+    setFaceProfile(nextFace);
+
+    const targetScenario = nextFace === 'family_member' ? FAMILY_MEMBER_SCENARIO : DEMO_SCENARIOS[scenarioId];
+    setMessages([createWelcomeMessage(targetScenario)]);
+    if (nextFace === 'family_member') {
+      showProfileToast(
+        '已切换至 FACE ID ② 家庭成员 · 张先生（独立 UFS 分区，基线 64 bpm / 21 天，与主驾严格隔离）'
+      );
+    } else {
+      showProfileToast(
+        `已切回 FACE ID ① 主驾 · ${DEMO_SCENARIOS[scenarioId].user.name}（主驾历史与配置完好无污染）`
+      );
+    }
+  };
+
+  // 切换行车工况模拟（静默巡航 / 高负荷抑制 / 极端心率预警）
+  const handleChangeDrivingMode = (nextMode: DrivingMode) => {
+    setDrivingMode(nextMode);
+    if (nextMode === 'high_load') {
+      setAuditLogs((prev) => [
+        createAuditEvent(
+          'chat_agents',
+          ['Chat Agents 负荷抑制'],
+          '高负荷驾驶工况（高速变道/复杂路况）',
+          '[Chat Agents] 识别为高驾驶负荷场景，已暂缓非紧急环境健康贴士推送（待驻车/低负荷释放）'
+        ),
+        ...prev,
+      ]);
+    } else if (nextMode === 'extreme_hr') {
+      setExecutedSocActions([]);
+      setAuditLogs((prev) => [
+        createAuditEvent(
+          'soc_fast_path',
+          ['SOC 快路径预警 · 12ms'],
+          '心率 128 bpm 持续 >10 分钟',
+          '[SOC 快路径] 绕过大模型推理，毫秒级触发座舱极端心率安全预警浮层'
+        ),
+        ...prev,
+      ]);
+    } else {
+      setCabinTempOverride(null);
+    }
+  };
+
+  // SOC 预警浮层座舱联动按钮回调
+  const handleTriggerSocAction = (action: SocActionRecord) => {
+    setExecutedSocActions((prev) => (prev.includes(action.id) ? prev : [...prev, action.id]));
+    if (action.id === 'ac_vent') {
+      setCabinTempOverride(22.0);
+    }
+    setAuditLogs((prev) => [
+      createAuditEvent(
+        'soc_fast_path',
+        ['SOC 座舱联动恢复'],
+        action.label,
+        `[SOC 快路径联动] ${action.feedback}`
+      ),
+      ...prev,
+    ]);
+  };
+
+  // 实时计算信号质控、双轨评分与 6 大微体检模块
+  const processedResult = useMemo(() => processSignals(scenario.signals), [scenario.signals]);
+
+  const effectiveUser = useMemo(() => {
+    if (!effectiveHasMedical || scenario.user.medicalHistory.length > 0) {
+      return scenario.user;
+    }
+    return {
+      ...scenario.user,
+      medicalHistory: ['原发性高血压', '轻度脂肪肝'],
+      medications: ['氨氯地平（规律服用降压药）'],
+    };
+  }, [scenario.user, effectiveHasMedical]);
+
+  const scoreBreakdown = useMemo(
+    () =>
+      computeDualTrackScore({
+        user: effectiveUser,
+        signalReport: processedResult.report,
+        watchConnected: effectiveWatchConnected,
+        watchOfflineDays: isFamilyMode ? 0 : watchOfflineDays,
+        hasMedicalHistory: effectiveHasMedical,
+      }),
+    [
+      effectiveUser,
+      processedResult.report,
+      effectiveWatchConnected,
+      isFamilyMode,
+      watchOfflineDays,
+      effectiveHasMedical,
+    ]
+  );
+
+  const moduleCards = useMemo(
+    () =>
+      buildHealthModuleCards(
+        effectiveUser,
+        processedResult.report,
+        scoreBreakdown,
+        effectiveWatchConnected,
+        effectiveHasMedical
+      ),
+    [effectiveUser, processedResult.report, scoreBreakdown, effectiveWatchConnected, effectiveHasMedical]
+  );
+
+  // 动态同步四段式报告：S2/S3 拨动华为手表开关或导入体检报告时，报告与指南溯源实时联动不脱节
+  const activeReport = useMemo(() => {
+    if (isFamilyMode) return FAMILY_MEMBER_SCENARIO.aiReportTemplates[modelTier];
+    if (effectiveHasMedical && (scenarioId === 'S2' || scenarioId === 'S3')) {
+      return DEMO_SCENARIOS.S4.aiReportTemplates[modelTier];
+    }
+    if (scenarioId === 'S2' || scenarioId === 'S3') {
+      return effectiveWatchConnected
+        ? DEMO_SCENARIOS.S3.aiReportTemplates[modelTier]
+        : DEMO_SCENARIOS.S2.aiReportTemplates[modelTier];
+    }
+    return scenario.aiReportTemplates[modelTier];
+  }, [isFamilyMode, effectiveHasMedical, scenarioId, effectiveWatchConnected, modelTier, scenario]);
+
+  const promptContext = useMemo(
+    () => ({
+      scenario,
+      user: effectiveUser,
+      signalReport: processedResult.report,
+      score: scoreBreakdown,
+      watchConnected: effectiveWatchConnected,
+      watchOfflineDays: isFamilyMode ? 0 : watchOfflineDays,
+      hasMedicalHistory: effectiveHasMedical,
+      modelTier,
+    }),
+    [
+      scenario,
+      effectiveUser,
+      processedResult.report,
+      scoreBreakdown,
+      effectiveWatchConnected,
+      isFamilyMode,
+      watchOfflineDays,
+      effectiveHasMedical,
+      modelTier,
+    ]
+  );
+
+  const handleRegenerateReport = async () => {
+    reportAbortRef.current?.abort();
+    const controller = new AbortController();
+    reportAbortRef.current = controller;
+
+    setIsRegenerating(true);
+    setStreamingFactsPreview('');
+
+    try {
+      const prompt =
+        '请仅用一段简洁专业的文字（约120-160字）概括本次行程的「① 数据客观事实」，包括有效覆盖率、心率均值与基线偏移、PRV与呼吸通道状态，严禁输出疾病确诊。';
+      const result = await streamHealthCompletion({
+        config: llmConfig,
+        userPrompt: prompt,
+        context: promptContext,
+        signal: controller.signal,
+        onToken: (acc) => setStreamingFactsPreview(acc),
+        onFallbackNotice: showFallbackToast,
+      });
+
+      setLastTtftMs(result.ttftMs);
+      setLastTotalMs(result.totalMs);
+      setStreamingFactsPreview(result.usedFallback ? null : result.finalText);
+      if (result.safetyIntercepted) {
+        setAuditLogs((prev) => [
+          createAuditEvent(
+            'output_gate',
+            result.matchedRedLines,
+            prompt,
+            '行程报告输出校验触发红线改写'
+          ),
+          ...prev,
+        ]);
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setStreamingFactsPreview(null);
+      }
+    } finally {
+      if (reportAbortRef.current === controller) {
+        setIsRegenerating(false);
+      }
+    }
+  };
+
+  const handleSendChat = async (text: string) => {
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: text,
+      timestamp: '刚刚',
+    };
+    const assistantId = `a_${Date.now() + 1}`;
+
+    setMessages((prev) => [
+      ...prev,
+      userMsg,
+      {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        timestamp: '刚刚',
+        isStreaming: true,
+        modelLabel:
+          llmConfig.mode === 'api'
+            ? `国产 API · ${llmConfig.modelName || '联调中'}`
+            : modelTier === '10B_STANDARD'
+              ? 'HealthCopilot ≤10B 标配（内置流式）'
+              : 'HealthCopilot ≤30B 拓展（内置流式）',
+      },
+    ]);
+    setIsSending(true);
+
+    try {
+      const result = await streamHealthCompletion({
+        config: llmConfig,
+        userPrompt: text,
+        context: promptContext,
+        signal: controller.signal,
+        onToken: (acc) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, content: acc } : m))
+          );
+        },
+        onFallbackNotice: showFallbackToast,
+      });
+
+      setLastTtftMs(result.ttftMs);
+      setLastTotalMs(result.totalMs);
+
+      if (result.safetyIntercepted) {
+        setAuditLogs((prev) => [
+          createAuditEvent(
+            'input_gate',
+            result.matchedRedLines,
+            text,
+            '拦截高危确诊/处方请求并替换为合规就医指引'
+          ),
+          ...prev,
+        ]);
+      }
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content: result.finalText,
+                isStreaming: false,
+                modelLabel: result.modelLabel,
+                latencyMs: result.ttftMs,
+                safetyIntercepted: result.safetyIntercepted,
+                matchedRedLines: result.matchedRedLines,
+                citations: result.citations,
+                f2Score: {
+                  factuality: result.f2FactualityScore,
+                  faithfulness: result.f2FaithfulnessScore,
+                },
+              }
+            : m
+        )
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content: '当前推理连接已中断，请重试或切换回内置演示兜底模式。',
+                isStreaming: false,
+              }
+            : m
+        )
+      );
+    } finally {
+      if (chatAbortRef.current === controller) {
+        setIsSending(false);
+      }
+    }
+  };
+
+  const handleImportCheckup = () => {
+    setFaceProfile('primary_driver');
+    setImportedMedicalOverride(true);
+    setActiveTab('overview');
+    showProfileToast('已导入脱敏体检报告并激活 L3 医学背景增强模式（慢病专项已解锁）');
+  };
+
+  return (
+    <div
+      className={`min-h-screen transition-colors ${
+        theme === 'dark' ? 'bg-[#0E1525] text-slate-100' : 'bg-[#F7F6F2] text-slate-900'
+      }`}
+    >
+      <PresenterBar
+        collapsed={presenterCollapsed}
+        onToggleCollapse={() => setPresenterCollapsed((v) => !v)}
+        scenarioId={scenarioId}
+        onSelectScenario={handleSelectScenario}
+        drivingMode={drivingMode}
+        onChangeDrivingMode={handleChangeDrivingMode}
+        watchConnected={effectiveWatchConnected}
+        watchAvailable={watchAvailable}
+        onToggleWatch={() => {
+          setWatchConnected((v) => !v);
+          setWatchOfflineDays(0);
+        }}
+        viewport={viewport}
+        onChangeViewport={setViewport}
+        modelTier={modelTier}
+        onChangeModelTier={(nextTier) => {
+          setModelTier(nextTier);
+          setStreamingFactsPreview(null);
+          setLastTtftMs(scenario.aiReportTemplates[nextTier].latencyMs);
+        }}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={() => setInspectorOpen((v) => !v)}
+        llmConfig={llmConfig}
+        onOpenLlmSettings={() => setLlmSettingsOpen(true)}
+      />
+
+      {/* API 异常自动平滑回退轻提示 */}
+      {fallbackNotice && (
+        <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2">
+          <div className="flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900 shadow-lg dark:border-amber-800 dark:bg-amber-950/95 dark:text-amber-200">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>{fallbackNotice}</span>
+          </div>
+        </div>
+      )}
+
+      <div className="mx-auto max-w-[1680px] px-4 py-5">
+        <DeviceFrame
+          viewport={viewport}
+          theme={theme}
+          activeTab={activeTab}
+          onChangeTab={setActiveTab}
+          cabinTempC={effectiveCabinTemp}
+          userName={effectiveUser.name}
+          primaryDriverName={DEMO_SCENARIOS[scenarioId].user.name}
+          faceId={effectiveUser.faceId}
+          faceProfile={faceProfile}
+          onChangeFaceProfile={handleChangeFaceProfile}
+          modelTier={modelTier}
+          drivingMode={drivingMode}
+          executedSocActions={executedSocActions}
+          onTriggerSocAction={handleTriggerSocAction}
+          onDismissExtremeHr={() => setDrivingMode('normal_cruise')}
+        >
+          {activeTab === 'overview' && (
+            <OverviewPage
+              scenario={scenario}
+              score={scoreBreakdown}
+              modules={moduleCards}
+              watchConnected={effectiveWatchConnected}
+              watchOfflineDays={isFamilyMode ? 0 : watchOfflineDays}
+              drivingMode={drivingMode}
+              faceProfile={faceProfile}
+              cabinTempC={effectiveCabinTemp}
+              viewport={viewport}
+              theme={theme}
+              profileSwitchToast={profileSwitchToast}
+              onSelectScenario={handleSelectScenario}
+              onNavigate={setActiveTab}
+            />
+          )}
+
+          {activeTab === 'trip_report' && (
+            <TripReportPage
+              scenario={scenario}
+              processedPoints={processedResult.points}
+              signalReport={processedResult.report}
+              activeReport={activeReport}
+              modelTier={modelTier}
+              isRegenerating={isRegenerating}
+              streamingFactsPreview={streamingFactsPreview}
+              onRegenerateReport={handleRegenerateReport}
+              viewport={viewport}
+              theme={theme}
+            />
+          )}
+
+          {activeTab === 'trends_sources' && (
+            <TrendsSourcesPage
+              scenario={scenario}
+              score={scoreBreakdown}
+              watchConnected={effectiveWatchConnected}
+              watchAvailable={watchAvailable}
+              watchOfflineDays={isFamilyMode ? 0 : watchOfflineDays}
+              hasMedicalHistory={effectiveHasMedical}
+              onToggleWatch={() => {
+                setWatchConnected((v) => !v);
+                setWatchOfflineDays(0);
+              }}
+              onChangeOfflineDays={setWatchOfflineDays}
+              onImportCheckup={handleImportCheckup}
+              viewport={viewport}
+              theme={theme}
+            />
+          )}
+
+          {activeTab === 'voice_chat' && (
+            <VoiceChatPage
+              scenario={scenario}
+              signalReport={processedResult.report}
+              score={scoreBreakdown}
+              watchConnected={effectiveWatchConnected}
+              hasMedicalHistory={effectiveHasMedical}
+              modelTier={modelTier}
+              llmConfig={llmConfig}
+              messages={messages}
+              isSending={isSending}
+              onSendMessage={handleSendChat}
+              viewport={viewport}
+              theme={theme}
+            />
+          )}
+        </DeviceFrame>
+      </div>
+
+      {/* 右侧可折叠：工程与安全透视抽屉 */}
+      <TechInspector
+        open={inspectorOpen}
+        presenterCollapsed={presenterCollapsed}
+        onClose={() => setInspectorOpen(false)}
+        scenario={scenario}
+        activeReport={activeReport}
+        signalReport={processedResult.report}
+        score={scoreBreakdown}
+        modelTier={modelTier}
+        quantTier={quantTier}
+        onChangeQuantTier={setQuantTier}
+        llmConfig={llmConfig}
+        lastTtftMs={lastTtftMs}
+        lastTotalMs={lastTotalMs}
+        auditLogs={auditLogs}
+        theme={theme}
+      />
+
+      {/* 右上角：国产大模型 API 设置与连通性测试弹窗 */}
+      <LLMSettingsModal
+        open={llmSettingsOpen}
+        config={llmConfig}
+        theme={theme}
+        onClose={() => setLlmSettingsOpen(false)}
+        onSave={setLlmConfig}
+      />
+    </div>
+  );
+}
