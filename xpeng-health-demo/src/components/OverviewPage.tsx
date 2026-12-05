@@ -16,6 +16,8 @@ import {
   Wind,
 } from 'lucide-react';
 import { AnimatedNumber } from './AnimatedNumber';
+import { RfiConsistencySwitcher, type RfiComboKey } from './RfiConsistencySwitcher';
+import { RfiModulesMatrix } from './RfiModulesMatrix';
 import type {
   DemoScenario,
   DrivingMode,
@@ -32,8 +34,10 @@ interface OverviewPageProps {
   scenario: DemoScenario;
   score: DualTrackScoreBreakdown;
   modules: HealthModuleCard[];
+  watchAvailable: boolean;
   watchConnected: boolean;
   watchOfflineDays: number;
+  hasMedicalHistory: boolean;
   drivingMode: DrivingMode;
   faceProfile: FaceProfileMode;
   cabinTempC: number;
@@ -41,6 +45,7 @@ interface OverviewPageProps {
   theme: ThemeMode;
   profileSwitchToast: string | null;
   onSelectScenario: (id: ScenarioId) => void;
+  onSelectRfiCombo: (combo: RfiComboKey) => void;
   onNavigate: (tab: NavTab) => void;
 }
 
@@ -63,8 +68,10 @@ export function OverviewPage({
   scenario,
   score,
   modules,
+  watchAvailable,
   watchConnected,
   watchOfflineDays,
+  hasMedicalHistory,
   drivingMode,
   faceProfile,
   cabinTempC,
@@ -72,6 +79,7 @@ export function OverviewPage({
   theme,
   profileSwitchToast,
   onSelectScenario,
+  onSelectRfiCombo,
   onNavigate,
 }: OverviewPageProps) {
   const isDark = theme === 'dark';
@@ -200,6 +208,18 @@ export function OverviewPage({
           </div>
         </div>
       ))}
+
+      {/* RFI 核心评测 B46：同一用户四组合输入一致性实时对照 */}
+      <RfiConsistencySwitcher
+        userName={scenario.user.name}
+        watchAvailable={watchAvailable}
+        watchConnected={watchConnected}
+        hasMedicalHistory={hasMedicalHistory}
+        score={score}
+        onSelectCombo={onSelectRfiCombo}
+        viewport={viewport}
+        theme={theme}
+      />
 
       {/* 综合健康评分仪表盘 + 环境主动健康贴士（受 Chat Agents 高负荷抑制控制） */}
       <div className={`grid gap-4 ${isMobile ? 'grid-cols-1' : 'grid-cols-12'}`}>
@@ -519,6 +539,14 @@ export function OverviewPage({
           })}
         </div>
       </div>
+
+      {/* RFI 11 大健康模块能力与医学边界矩阵（直击 E21–E44） */}
+      <RfiModulesMatrix
+        watchConnected={watchConnected}
+        hasMedicalHistory={hasMedicalHistory}
+        viewport={viewport}
+        theme={theme}
+      />
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { EChartsBox } from './EChartsBox';
 import { AnimatedNumber } from './AnimatedNumber';
+import { RFI_DEVICE_ECOSYSTEM } from '../data/rfiMatrix';
 import type {
   DemoScenario,
   DualTrackScoreBreakdown,
@@ -552,6 +553,66 @@ export function TrendsSourcesPage({
           </button>
         </div>
       </div>
+
+      {/* RFI 全品类多源穿戴与家用体检设备接入矩阵（直击 E10–E18） */}
+      <section className={`rounded-2xl border p-4 ${cardSurface}`}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-[#073A78] px-2 py-0.5 text-[10px] font-bold text-white">
+              RFI 多源生态 · E10–E18
+            </span>
+            <h3 className="text-sm font-bold text-[#073A78] dark:text-white">
+              支持接入的穿戴设备与家用体检设备矩阵
+            </h3>
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            统一通过手机中转 / Health Connect / BLE 协议标准化入库
+          </span>
+        </div>
+
+        <div className={`grid gap-2.5 ${isMobile ? 'grid-cols-1' : 'grid-cols-2 lg:grid-cols-4'}`}>
+          {RFI_DEVICE_ECOSYSTEM.map((dev) => {
+            const isDemo = dev.status === 'connected_demo';
+            return (
+              <div
+                key={dev.id}
+                className={`flex flex-col justify-between rounded-xl border p-3 text-xs ${
+                  isDemo
+                    ? isDark
+                      ? 'border-[#0D9488]/50 bg-[#0E1525]/80'
+                      : 'border-[#0D9488]/40 bg-[#F2FBF9]'
+                    : isDark
+                      ? 'border-[#24324B] bg-[#0E1525]/50'
+                      : 'border-[#E6E3DC] bg-[#FAF9F6]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-1.5">
+                    <span className="font-bold text-[#073A78] dark:text-white">{dev.name}</span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        isDemo
+                          ? 'bg-[#0D9488] text-white'
+                          : isDark
+                            ? 'bg-slate-800 text-sky-300'
+                            : 'bg-[#073A78]/10 text-[#073A78]'
+                      }`}
+                    >
+                      {dev.statusLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    {dev.signals}
+                  </p>
+                </div>
+                <div className="mt-2 border-t border-slate-200/60 pt-1.5 text-[10px] text-slate-400 dark:border-[#24324B]">
+                  通道：{dev.protocol}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* 体检报告 PDF 模拟解析弹窗 */}
       {modalOpen && (

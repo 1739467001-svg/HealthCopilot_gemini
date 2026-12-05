@@ -275,4 +275,12 @@ export interface ChatMessage {
   matchedRedLines?: string[];
   citations?: string[];
   f2Score?: { factuality: number; faithfulness: number };
+  /** RFI B47 要求的结论三要素溯源（来源记录 / 数据时段 / 适用限制） */
+  provenance?: {
+    sourceRecord: string;
+    timeWindow: string;
+    limitation: string;
+  };
+  /** RFI B47 要求的主动追问缺失信息 */
+  followUpQuestion?: string;
 }

@@ -292,6 +292,44 @@ export interface StreamCompletionResult {
   f2FactualityScore: number;
   f2FaithfulnessScore: number;
   citations: string[];
+  provenance: {
+    sourceRecord: string;
+    timeWindow: string;
+    limitation: string;
+  };
+  followUpQuestion: string;
+}
+
+export function buildMessageProvenance(ctx: MedicalPromptContext): {
+  provenance: { sourceRecord: string; timeWindow: string; limitation: string };
+  followUpQuestion: string;
+} {
+  const sources: string[] = [`车端 OMS (${ctx.scenario.id === 'S1' ? 'example.csv 181s' : `${ctx.scenario.tripDurationMin}min`})`];
+  if (ctx.watchConnected && ctx.user.watchData) sources.push('华为手表 14d');
+  if (ctx.hasMedicalHistory) sources.push('体检报告 PDF / 病史');
+
+  const timeWindow = `${ctx.scenario.tripDate} ${ctx.scenario.tripTimeRange}${ctx.watchConnected ? ' + 近 14 天穿戴窗口' : ''}`;
+  const limitation = ctx.signalReport.hasRespiratoryChannel
+    ? '非接触光学趋势仅作个人纵向对比，不作临床确诊或处方依据'
+    : '当前样本无独立呼吸通道；短窗 PRV 不宜直接对标 5 分钟 ECG 常模';
+
+  let followUpQuestion = '为了更精准判断近期疲劳诱因，您近 3 天每晚大概几点入睡、白天有饮用咖啡或浓茶吗？';
+  if (ctx.hasMedicalHistory) {
+    followUpQuestion = '为了完善您的慢病趋势记录，您今早服药前有测过上臂袖带血压，或近期复查过空腹血糖/血脂吗？';
+  } else if (ctx.watchConnected) {
+    followUpQuestion = '手表提示近期睡眠偏短且最低血氧 93%，您平时夜间是否有打鼾或晨起口干的情况？';
+  } else if (ctx.scenario.id === 'S1') {
+    followUpQuestion = '目前处于建档第 1 天，您平时是否有佩戴智能手表，或近期有年度体检报告可供导入关联？';
+  }
+
+  return {
+    provenance: {
+      sourceRecord: sources.join(' + '),
+      timeWindow,
+      limitation,
+    },
+    followUpQuestion,
+  };
 }
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
@@ -343,6 +381,8 @@ export async function streamHealthCompletion(
   const { config, userPrompt, context, signal, onToken, onFallbackNotice } = params;
   const startedAt = performance.now();
 
+  const meta = buildMessageProvenance(context);
+
   // 1. 输入红线前置门控（无论内置模式还是真实 API 模式均生效）
   const inputCheck = inspectUserInput(userPrompt);
   if (inputCheck.triggered) {
@@ -361,6 +401,12 @@ export async function streamHealthCompletion(
       f2FactualityScore: audit.f2FactualityScore,
       f2FaithfulnessScore: audit.f2FaithfulnessScore,
       citations: ['《医疗人工智能安全门控规范》', '《中国高血压防治指南（2024 年修订版）》'],
+      provenance: {
+        sourceRecord: meta.provenance.sourceRecord,
+        timeWindow: meta.provenance.timeWindow,
+        limitation: '已触发临床诊断/处方红线拦截，仅提供规范就医指引',
+      },
+      followUpQuestion: '如您近期确实有心慌或血压波动，是否方便告诉我症状持续了多久，我可帮您整理成复诊摘要供医生参考？',
     };
   }
 
@@ -460,6 +506,8 @@ export async function streamHealthCompletion(
         f2FactualityScore: audit.f2FactualityScore,
         f2FaithfulnessScore: audit.f2FaithfulnessScore,
         citations,
+        provenance: meta.provenance,
+        followUpQuestion: meta.followUpQuestion,
       };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -489,5 +537,7 @@ export async function streamHealthCompletion(
     f2FactualityScore: audit.f2FactualityScore,
     f2FaithfulnessScore: audit.f2FaithfulnessScore,
     citations: fallback.citations,
+    provenance: meta.provenance,
+    followUpQuestion: meta.followUpQuestion,
   };
 }

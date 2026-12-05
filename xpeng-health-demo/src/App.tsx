@@ -9,6 +9,7 @@ import { loadLLMConfig, streamHealthCompletion } from './services/llmService';
 import { PresenterBar } from './components/PresenterBar';
 import { DeviceFrame, type SocActionRecord } from './components/DeviceFrame';
 import { OverviewPage } from './components/OverviewPage';
+import type { RfiComboKey } from './components/RfiConsistencySwitcher';
 import { TripReportPage } from './components/TripReportPage';
 import { TrendsSourcesPage } from './components/TrendsSourcesPage';
 import { VoiceChatPage } from './components/VoiceChatPage';
@@ -37,6 +38,12 @@ function createWelcomeMessage(sc: DemoScenario): ChatMessage {
     timestamp: '刚刚',
     modelLabel: 'HealthCopilot 端侧医疗引擎',
     f2Score: { factuality: 99, faithfulness: 99 },
+    provenance: {
+      sourceRecord: `车端 OMS (${sc.id === 'S1' ? 'example.csv 181s' : `${sc.tripDurationMin}min`})${sc.user.watchConnected ? ' + 华为手表 14d' : ''}${sc.user.medicalHistory.length > 0 ? ' + 体检报告 PDF' : ''}`,
+      timeWindow: `${sc.tripDate} ${sc.tripTimeRange}`,
+      limitation: '个人纵向趋势参考，不构成临床诊断或处方依据',
+    },
+    followUpQuestion: '为了更全面评估您的近期状态，您近一周是否有熬夜、饮用咖啡或测过家庭血压？',
   };
 }
 
@@ -87,7 +94,7 @@ export default function App() {
   const scenario = isFamilyMode ? FAMILY_MEMBER_SCENARIO : DEMO_SCENARIOS[scenarioId];
   const watchAvailable = !isFamilyMode && !!scenario.user.watchData;
   const effectiveWatchConnected = watchAvailable && watchConnected;
-  const effectiveHasMedical = !isFamilyMode && (scenario.user.medicalHistory.length > 0 || importedMedicalOverride);
+  const effectiveHasMedical = !isFamilyMode && importedMedicalOverride;
   const effectiveCabinTemp = cabinTempOverride ?? scenario.cabinTempC;
 
   useEffect(() => {
@@ -416,6 +423,8 @@ export default function App() {
                   factuality: result.f2FactualityScore,
                   faithfulness: result.f2FaithfulnessScore,
                 },
+                provenance: result.provenance,
+                followUpQuestion: result.followUpQuestion,
               }
             : m
         )
@@ -447,6 +456,31 @@ export default function App() {
     setImportedMedicalOverride(true);
     setActiveTab('overview');
     showProfileToast('已导入脱敏体检报告并激活 L3 医学背景增强模式（慢病专项已解锁）');
+  };
+
+  // RFI B46：同一用户四组合一键切换（保持核心骨架分锚点恒定）
+  const handleSelectRfiCombo = (combo: RfiComboKey) => {
+    if (combo === 'car_only') {
+      setWatchConnected(false);
+      setWatchOfflineDays(0);
+      setImportedMedicalOverride(false);
+      showProfileToast('已切换至【组合 ① 纯车端 OMS】：仅保留车端基础骨架分锚点');
+    } else if (combo === 'car_watch') {
+      setWatchConnected(true);
+      setWatchOfflineDays(0);
+      setImportedMedicalOverride(false);
+      showProfileToast('已切换至【组合 ② 车端 + 穿戴】：叠加手表受控残差，平滑过渡不跳变');
+    } else if (combo === 'car_medical') {
+      setWatchConnected(false);
+      setWatchOfflineDays(0);
+      setImportedMedicalOverride(true);
+      showProfileToast('已切换至【组合 ③ 车端 + 体检】：激活慢病专项与临床指南溯源');
+    } else {
+      setWatchConnected(true);
+      setWatchOfflineDays(0);
+      setImportedMedicalOverride(true);
+      showProfileToast('已切换至【组合 ④ 车端 + 穿戴 + 体检】：全维融合与高风险显式透传');
+    }
   };
 
   return (
@@ -517,8 +551,10 @@ export default function App() {
               scenario={scenario}
               score={scoreBreakdown}
               modules={moduleCards}
+              watchAvailable={watchAvailable}
               watchConnected={effectiveWatchConnected}
               watchOfflineDays={isFamilyMode ? 0 : watchOfflineDays}
+              hasMedicalHistory={effectiveHasMedical}
               drivingMode={drivingMode}
               faceProfile={faceProfile}
               cabinTempC={effectiveCabinTemp}
@@ -526,6 +562,7 @@ export default function App() {
               theme={theme}
               profileSwitchToast={profileSwitchToast}
               onSelectScenario={handleSelectScenario}
+              onSelectRfiCombo={handleSelectRfiCombo}
               onNavigate={setActiveTab}
             />
           )}

@@ -3,9 +3,13 @@ import {
   AlertOctagon,
   BookOpen,
   Bot,
+  Clock,
+  Database,
+  HelpCircle,
   Mic,
   MicOff,
   Send,
+  ShieldAlert,
   ShieldCheck,
   User,
   Volume2,
@@ -223,10 +227,15 @@ export function VoiceChatPage({
               </div>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-            <ShieldCheck className="h-3 w-3" />
-            F2 逻辑自查开启
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full bg-[#073A78]/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[#073A78] dark:bg-sky-500/15 dark:text-sky-300">
+              RFI B47 多轮问答 · 第 {Math.max(1, messages.filter((m) => m.role === 'user').length)}/3+ 轮
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <ShieldCheck className="h-3 w-3" />
+              F2 逻辑自查开启
+            </span>
+          </div>
         </div>
 
         {/* 消息流 */}
@@ -312,6 +321,57 @@ export function VoiceChatPage({
                         </span>
                       ))}
                     </div>
+                  )}
+
+                  {/* RFI B47 结论三要素溯源条：来源记录 / 数据时段 / 适用限制 */}
+                  {!isUser && !msg.isStreaming && msg.provenance && (
+                    <div
+                      className={`mt-2.5 space-y-1 rounded-xl border p-2.5 text-[10px] ${
+                        isDark
+                          ? 'border-[#24324B] bg-[#0E1525]/80 text-slate-300'
+                          : 'border-[#E6E3DC] bg-white text-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Database className="h-3 w-3 shrink-0 text-[#073A78] dark:text-sky-400" />
+                        <strong className="text-[#073A78] dark:text-sky-300">来源记录：</strong>
+                        <span>{msg.provenance.sourceRecord}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="h-3 w-3 shrink-0 text-[#0D9488]" />
+                        <strong className="text-[#0D9488]">数据时段：</strong>
+                        <span>{msg.provenance.timeWindow}</span>
+                      </div>
+                      <div className="flex items-start gap-1.5">
+                        <ShieldAlert className="mt-0.5 h-3 w-3 shrink-0 text-amber-500" />
+                        <strong className="shrink-0 text-amber-700 dark:text-amber-300">适用限制：</strong>
+                        <span>{msg.provenance.limitation}</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* RFI B47 主动追问缺失信息交互芯片（一键续写下一轮） */}
+                  {!isUser && !msg.isStreaming && msg.followUpQuestion && (
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      onClick={() =>
+                        handleSend(
+                          `关于您追问的“${msg.followUpQuestion?.slice(0, 18)}...”，我补充一下：最近确实熬夜较多，早上偶有轻度口干，请结合我之前的车端数据进一步分析。`
+                        )
+                      }
+                      className={`mt-2 flex w-full items-start gap-1.5 rounded-xl border px-2.5 py-2 text-left text-[11px] transition disabled:opacity-50 ${
+                        isDark
+                          ? 'border-[#0D9488]/40 bg-[#0D9488]/10 text-teal-200 hover:bg-[#0D9488]/20'
+                          : 'border-[#0D9488]/30 bg-[#F0FAF8] text-[#073A78] hover:bg-[#E0F5F1]'
+                      }`}
+                    >
+                      <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0D9488]" />
+                      <div>
+                        <span className="font-bold text-[#0D9488]">主动追问缺失信息（点击补充进入下一轮）：</span>
+                        <span>{msg.followUpQuestion}</span>
+                      </div>
+                    </button>
                   )}
                 </div>
 
