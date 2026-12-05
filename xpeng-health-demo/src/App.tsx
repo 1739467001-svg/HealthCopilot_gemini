@@ -12,7 +12,7 @@ import { OverviewPage } from './components/OverviewPage';
 import type { RfiComboKey } from './components/RfiConsistencySwitcher';
 import { TripReportPage } from './components/TripReportPage';
 import { TrendsSourcesPage } from './components/TrendsSourcesPage';
-import { VoiceChatPage } from './components/VoiceChatPage';
+import { VoiceChatPage, type AgentToolActionId } from './components/VoiceChatPage';
 import { TechInspector } from './components/TechInspector';
 import { LLMSettingsModal } from './components/LLMSettingsModal';
 import type {
@@ -437,6 +437,8 @@ export default function App() {
                 followUpQuestion: result.followUpQuestion,
                 quickReplies: result.quickReplies,
                 agentSteps: result.agentSteps,
+                toolActions: result.toolActions,
+                visitSummaryText: result.visitSummaryText,
               }
             : m
         )
@@ -492,6 +494,33 @@ export default function App() {
       setWatchOfflineDays(0);
       setImportedMedicalOverride(true);
       showProfileToast('已切换至【组合 ④ 车端 + 穿戴 + 体检】：全维融合与高风险显式透传');
+    }
+  };
+
+  // Agent 对话内一键工具调用与座舱联动回调
+  const handleExecuteAgentTool = (actionId: AgentToolActionId) => {
+    if (actionId === 'cabin_ac_vent') {
+      setCabinTempOverride(22.0);
+      setAuditLogs((prev) => [
+        createAuditEvent(
+          'soc_fast_path',
+          ['Agent 座舱工具调用'],
+          '空调降温与通风联动',
+          '[HealthCopilot Agent] 已自动将座舱空调调低至 22.0°C 并开启外循环新风'
+        ),
+        ...prev,
+      ]);
+      showFallbackToast('Agent 工具已执行：座舱空调已调至 22.0°C 并开启外循环新风');
+    } else if (actionId === 'open_trip_report') {
+      setActiveTab('trip_report');
+    } else if (actionId === 'toggle_watch' && watchAvailable) {
+      setWatchConnected((v) => !v);
+      setWatchOfflineDays(0);
+      showFallbackToast('Agent 工具已执行：已切换华为手表实时多源融合状态并重算双轨评分');
+    } else if (actionId === 'trigger_soc_alert') {
+      handleChangeDrivingMode('extreme_hr');
+    } else if (actionId === 'copy_visit_summary') {
+      showFallbackToast('已复制「30 秒医院复诊沟通摘要」，可直接粘贴发给医生或微信/飞书');
     }
   };
 
@@ -625,6 +654,12 @@ export default function App() {
               messages={messages}
               isSending={isSending}
               onSendMessage={handleSendChat}
+              onResetChat={() => {
+                chatAbortRef.current?.abort();
+                setIsSending(false);
+                setMessages([createWelcomeMessage(scenario)]);
+              }}
+              onExecuteAgentTool={handleExecuteAgentTool}
               viewport={viewport}
               theme={theme}
             />

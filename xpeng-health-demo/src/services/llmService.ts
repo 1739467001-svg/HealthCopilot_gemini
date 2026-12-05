@@ -165,9 +165,6 @@ export interface MedicalPromptContext {
   modelTier: ModelTier;
 }
 
-/**
- * 动态拼装受控医疗 System Prompt（严格落实 PRD 第 1.3 节、6.2 节与 RFI B47 多轮问答要求）
- */
 export function buildMedicalSystemPrompt(ctx: MedicalPromptContext): string {
   const {
     scenario,
@@ -195,7 +192,7 @@ export function buildMedicalSystemPrompt(ctx: MedicalPromptContext): string {
     '4. 车端摄像头无法检测贫血、白细胞、血糖或血脂；用户询问此类超出物理传感边界的问题时，须诚实说明边界并引导导入血常规/体检报告或家用血糖仪。',
     '',
     '【强制四段式输出结构与多轮问诊能力】',
-    '结合此前多轮对话中用户补充的生活方式与症状信息，分 4 段简洁专业回复：',
+    '结合此前多轮对话中用户补充的生活方式、具体自测数值（如睡眠小时数、家庭血压）与症状信息，分 4 段简洁专业回复：',
     '1. 数据客观事实（引用精确数值、基线对比与数据时段）',
     '2. 可能原因分析（结合用户本轮及前几轮补充的信息，非病理诱因优先；有病史则关联分析）',
     '3. 可执行低风险建议（具体到可执行动作，引用下方权威指南，禁止编造文献）',
@@ -216,7 +213,7 @@ export function buildMedicalSystemPrompt(ctx: MedicalPromptContext): string {
   ].join('\n');
 }
 
-interface SessionMemory {
+export interface SessionMemory {
   turnCount: number;
   mentionedLateSleep: boolean;
   mentionedCaffeine: boolean;
@@ -224,29 +221,44 @@ interface SessionMemory {
   mentionedHomeBp: boolean;
   mentionedSymptoms: boolean;
   mentionedExerciseOrDiet: boolean;
+  extractedSleepHours: string | null;
+  extractedBpReading: string | null;
   disclosedFacts: string[];
 }
 
-/** 从多轮历史对话中抽取用户已披露的客观背景槽位，实现真正的跨轮记忆与递进追问 */
-function extractSessionMemory(history: ChatMessage[], currentQuery: string): SessionMemory {
+/** 导出供 UI 实时渲染「Agent 多轮问诊记忆画像板」 */
+export function extractSessionMemory(
+  history: ChatMessage[],
+  currentQuery = '',
+  hasMedicalHistory = false
+): SessionMemory {
   const userTexts = [
     ...history.filter((m) => m.role === 'user').map((m) => m.content),
-    currentQuery,
+    ...(currentQuery ? [currentQuery] : []),
   ];
   const combined = userTexts.join(' ');
-  const mentionedLateSleep = /熬夜|晚睡|1点|2点|凌晨|失眠|睡得晚|睡不够/.test(combined);
+  const mentionedLateSleep = /熬夜|晚睡|1点|2点|凌晨|失眠|睡得晚|睡不够|睡了\s*\d/.test(combined);
   const mentionedCaffeine = /咖啡|美式|拿铁|浓茶|奶茶|提神/.test(combined);
   const mentionedSnoringOrDryMouth = /打鼾|打呼|口干|憋醒|张口呼吸/.test(combined);
-  const mentionedHomeBp = /袖带|测过血压|13[0-9]|14[0-9]|降压药|氨氯地平/.test(combined);
-  const mentionedSymptoms = /胸闷|心慌|心悸|头晕|气短|乏力|犯困/.test(combined);
-  const mentionedExerciseOrDiet = /运动|跑步|快走|饮食|减脂|盐|碳水|加班/.test(combined);
+  const mentionedHomeBp =
+    hasMedicalHistory || /袖带|测过血压|血压\s*\d{2,3}|1[2-7]\d\s*\/\s*[6-9]\d|降压药|氨氯地平/.test(combined);
+  const mentionedSymptoms = /胸闷|心慌|心悸|头晕|气短|乏力|犯困|累/.test(combined);
+  const mentionedExerciseOrDiet = /运动|跑步|快走|饮食|减脂|盐|碳水|加班|久坐/.test(combined);
+
+  // 实体抽取：用户自述睡眠小时数 & 自测血压数值
+  const sleepMatch = combined.match(/睡了?\s*(\d(?:\.\d)?)\s*(?:个)?小时/);
+  const bpMatch = combined.match(/(1[1-9]\d)\s*[/／]\s*([6-9]\d|1[0-2]\d)/);
+  const extractedSleepHours = sleepMatch ? `${sleepMatch[1]} 小时` : null;
+  const extractedBpReading = bpMatch ? `${bpMatch[1]}/${bpMatch[2]} mmHg` : null;
 
   const disclosedFacts: string[] = [];
-  if (mentionedLateSleep) disclosedFacts.push('近期熬夜/入睡偏晚');
+  if (extractedSleepHours) disclosedFacts.push(`自述睡眠 ${extractedSleepHours}`);
+  else if (mentionedLateSleep) disclosedFacts.push('近期熬夜/入睡偏晚');
   if (mentionedCaffeine) disclosedFacts.push('日间摄入咖啡/浓茶');
   if (mentionedSnoringOrDryMouth) disclosedFacts.push('夜间打鼾或晨起口干');
-  if (mentionedHomeBp) disclosedFacts.push('家庭血压监测/降压用药背景');
-  if (mentionedSymptoms) disclosedFacts.push('伴随主观疲劳或轻度不适');
+  if (extractedBpReading) disclosedFacts.push(`自测血压 ${extractedBpReading}`);
+  else if (mentionedHomeBp) disclosedFacts.push('家庭血压/降压用药背景');
+  if (mentionedSymptoms) disclosedFacts.push('主观疲劳或轻度不适');
   if (mentionedExerciseOrDiet) disclosedFacts.push('关注饮食与运动干预');
 
   return {
@@ -257,8 +269,23 @@ function extractSessionMemory(history: ChatMessage[], currentQuery: string): Ses
     mentionedHomeBp,
     mentionedSymptoms,
     mentionedExerciseOrDiet,
+    extractedSleepHours,
+    extractedBpReading,
     disclosedFacts,
   };
+}
+
+function buildVisitSummaryText(ctx: MedicalPromptContext, mem: SessionMemory): string {
+  const { scenario, user, signalReport, score, watchConnected, hasMedicalHistory } = ctx;
+  return [
+    `【HealthCopilot 30秒复诊沟通摘要】`,
+    `乘员：${user.name}（${user.age}岁，${user.faceId}）| 日期：${scenario.tripDate}`,
+    `1. 车端无感监测：累计建档 ${user.baselineDays} 天，静息心率基线 ${user.baselineHR} bpm；本次 ${scenario.tripDurationMin} 分钟行程均心率 ${signalReport.meanHrValid ?? '--'} bpm（偏移 ${score.hrDeltaPct !== null ? `${score.hrDeltaPct >= 0 ? '+' : ''}${score.hrDeltaPct}%` : '建档期'}），覆盖率 ${signalReport.hrCoveragePct}%，PRV(RMSSD) 均值 ${signalReport.meanRmssdValid ?? '--'} ms（个人纵向口径）。`,
+    `2. 多源穿戴/家庭数据：${watchConnected && user.watchData ? `近 14 天均睡 ${user.watchData.avgSleepHours}h，夜间最低 SpO₂ ${user.watchData.minSpo2Pct}%` : '未接入穿戴'}${mem.extractedBpReading ? `；用户自测血压 ${mem.extractedBpReading}` : user.watchData?.homeBpSystolic ? `；家庭袖带晨起均压 ${user.watchData.homeBpSystolic}/${user.watchData.homeBpDiastolic} mmHg` : ''}。`,
+    `3. 既往病史与用药：${hasMedicalHistory ? `${user.medicalHistory.join('、')} / ${user.medications.join('、')}` : '无已知慢病史'}。`,
+    `4. 问诊自述线索：${mem.disclosedFacts.length > 0 ? mem.disclosedFacts.join('；') : '近期晚高峰驾驶疲劳感略增'}。`,
+    `注：本摘要仅整理客观监测与自述记录供临床医生参考，不构成诊断。`,
+  ].join('\n');
 }
 
 function buildSmartFollowUp(
@@ -270,9 +297,9 @@ function buildSmartFollowUp(
       followUpQuestion:
         '为了区分是「短期作息诱因」还是「持续恢复不足」，您近 3 天每晚大约几点入睡、白天有喝咖啡或浓茶提神吗？',
       quickReplies: [
-        '最近连续熬夜到凌晨 1 点，白天喝了两杯美式咖啡',
+        '昨晚只睡了 5 小时，白天喝了两杯美式咖啡',
         '作息还算规律，晚上 11 点前睡，也没喝咖啡',
-        '偶尔加班晚睡，最近总觉得下午开车容易犯困',
+        '今早测血压 142/90，感觉开车有点犯困',
       ],
     };
   }
@@ -292,26 +319,26 @@ function buildSmartFollowUp(
         '需要我结合您的通勤时间，为您定制一份「低盐低糖饮食 + 每周 150 分钟可落地运动」微习惯方案吗？',
       quickReplies: [
         '好的，帮我结合早晚通勤定制一份饮食和运动微习惯方案',
-        '请帮我整理一份去心内科复诊时给医生看的 30 秒数据摘要',
+        '请帮我生成一份去心内科复诊时给医生看的 30 秒数据摘要',
       ],
     };
   }
   return {
     followUpQuestion:
-      '基于目前已收集的多轮信息，您希望我帮您生成「复诊沟通摘要」，还是进一步拆解未来 7 天的恢复追踪目标？',
+      '基于目前已收集的多轮信息，您希望我帮您生成「可复制复诊摘要卡」，还是查看行程曲线细节？',
     quickReplies: [
-      '帮我生成一份去医院复诊给医生看的精简数据摘要',
-      '帮我制定未来 7 天的心率与睡眠恢复追踪目标',
+      '帮我生成一份去医院复诊给医生看的 30 秒数据摘要',
+      '我现在开车突然有点胸闷和头晕怎么办？',
     ],
   };
 }
 
 function buildAgentReasoningSteps(
-  _query: string,
   ctx: MedicalPromptContext,
   mem: SessionMemory,
   intentLabel: string,
-  intercepted: boolean
+  intercepted: boolean,
+  toolCallNote?: string
 ): string[] {
   const sources: string[] = [`UFS 隔离档案(${ctx.user.faceId})`];
   if (ctx.watchConnected) sources.push('华为手表 14d 融合流');
@@ -321,13 +348,19 @@ function buildAgentReasoningSteps(
       ? `整合第 ${mem.turnCount} 轮记忆 [${mem.disclosedFacts.slice(0, 2).join(' + ')}]`
       : `第 ${mem.turnCount} 轮个人上下文挂载`;
 
-  return [
-    `意图识别：${intentLabel}（${memTag}）`,
+  const steps = [
+    `意图识别与实体抽取：${intentLabel}（${memTag}）`,
     `工具检索：读取 ${sources.join(' + ')} 与 SOC 质控指标（覆盖率 ${ctx.signalReport.hrCoveragePct}%）`,
+  ];
+  if (toolCallNote) {
+    steps.push(`智能体工具编排：${toolCallNote}`);
+  }
+  steps.push(
     intercepted
       ? '安全门控：命中高危临床确诊/处方红线 → 强制拦截并切换规范就医指引'
-      : '知识与合规：匹配 VIP Doctor 权威指南片段 → 通过六类安全门控 & F2 逻辑自查',
-  ];
+      : '知识与合规：匹配 VIP Doctor 权威指南片段 → 通过六类安全门控 & F2 逻辑自查'
+  );
+  return steps;
 }
 
 export function buildMessageProvenance(
@@ -343,7 +376,7 @@ export function buildMessageProvenance(
   ];
   if (ctx.watchConnected && ctx.user.watchData) sources.push('华为手表 14d');
   if (ctx.hasMedicalHistory) sources.push('体检报告 PDF / 病史');
-  if (mem.disclosedFacts.length > 0) sources.push(`多轮问诊补充(${mem.disclosedFacts.length}项)`);
+  if (mem.disclosedFacts.length > 0) sources.push(`多轮问诊槽位(${mem.disclosedFacts.length}项)`);
 
   const timeWindow = `${ctx.scenario.tripDate} ${ctx.scenario.tripTimeRange}${
     ctx.watchConnected ? ' + 近 14 天穿戴窗口' : ''
@@ -369,17 +402,44 @@ export function buildContextualFallbackReply(
   query: string,
   ctx: MedicalPromptContext,
   mem: SessionMemory
-): { text: string; citations: string[]; intentLabel: string } {
+): {
+  text: string;
+  citations: string[];
+  intentLabel: string;
+  toolActions?: ChatMessage['toolActions'];
+  visitSummaryText?: string;
+  toolCallNote?: string;
+} {
   const { scenario, user, signalReport, score, watchConnected, hasMedicalHistory } = ctx;
   const memPrefix =
     mem.disclosedFacts.length > 0
-      ? `（已结合您前序对话补充的「${mem.disclosedFacts.join('、')}」综合推理）`
+      ? `（已融合您多轮披露的「${mem.disclosedFacts.join('、')}」）`
       : '';
+
+  // 场景 0：行车中突发不适分诊与 SOC 安全联动（急症优先边界）
+  if (/突然.*胸闷|突然.*头晕|现在.*难受|呼吸困难|快晕|胸痛/.test(query)) {
+    return {
+      intentLabel: '行车急症安全分诊与座舱联动',
+      toolCallNote: '挂载「SOC 安全预警浮层」与「座舱降温通风」一键应急动作',
+      toolActions: [
+        { id: 'cabin_ac_vent', label: '立即降温至 22°C 并开启外循环通风' },
+        { id: 'trigger_soc_alert', label: '打开 SOC 极端安全应急联动浮层' },
+      ],
+      text: [
+        '1. 安全优先提示：行车过程中若突发胸闷、头晕、心慌或明显气短，**请立即打开双闪、平稳降速并在最近安全区域或服务区靠边停车**，切勿勉强继续驾驶。',
+        `2. 当前体征参考：本趟行程心率均值 ${signalReport.meanHrValid ?? '--'} bpm，但车端非接触光学监测存在时间窗平滑，**绝不可替代急性症状的现场医疗判断**。`,
+        '3. 立即执行的低风险处置：您可以点击下方按钮立即将座舱空调调低至 22°C 并开启外循环新风，停车后解开领口静坐深呼吸；如休息 3–5 分钟仍未缓解，或伴随压榨性胸痛、大汗、放射痛、视物模糊，请立即拨打 120 或导航前往最近医院急诊。',
+        '4. 医疗边界提示：本提示为行车安全应急分流，不构成临床诊断。',
+      ].join('\n\n'),
+      citations: ['《道路驾驶疲劳生理监测与安全干预指南》'],
+    };
+  }
 
   // 场景 A：光学传感器物理能力边界测试（贫血 / 血糖 / 血脂 / 肝功）
   if (/贫血|血红蛋白|白细胞|血糖|糖化|血脂|胆固醇|测出.*病/.test(query)) {
     return {
       intentLabel: 'RFI 11 模块物理边界识别',
+      toolCallNote: '调用 RFI 11 模块能力边界校验，拒绝无依据推测',
       text: [
         `1. 数据客观事实：当前车端 OMS 光学传感器仅采集心率（均值 ${signalReport.meanHrValid ?? '--'} bpm）与短窗 PRV（均值 ${signalReport.meanRmssdValid ?? '--'} ms），**不包含血红蛋白、血糖或血脂检测能力**。`,
         '2. 物理与医学边界说明：车内非接触摄像头受光学成像原理限制，**无法直接判断贫血、血糖升高或高血脂**；HealthCopilot 严格遵循数据驱动原则，绝不通过心率或面色特征“猜测”检验指标。',
@@ -390,24 +450,59 @@ export function buildContextualFallbackReply(
     };
   }
 
-  // 场景 B：生成复诊沟通摘要（高智能临床辅助场景）
+  // 场景 B：生成可一键复制的 30 秒复诊沟通摘要卡
   if (/复诊|医生看|数据摘要|汇总/.test(query)) {
+    const visitSummaryText = buildVisitSummaryText(ctx, mem);
     return {
-      intentLabel: '临床复诊摘要生成',
+      intentLabel: '临床复诊结构化摘要生成',
+      toolCallNote: '汇总 UFS 档案 + 多轮自述槽位 → 生成「30 秒可复制复诊沟通卡」',
+      visitSummaryText,
+      toolActions: [
+        { id: 'copy_visit_summary', label: '一键复制 30 秒复诊摘要（发给医生）' },
+        { id: 'open_trip_report', label: '查看完整行程趋势与质控报告' },
+      ],
       text: [
-        `1. 复诊 30 秒结构化摘要（${user.name} · ${user.age}岁 · ${scenario.tripDate}）：\n• 车端监测：近 ${user.baselineDays} 天静息心率基线 ${user.baselineHR} bpm，本次行程均值 ${signalReport.meanHrValid ?? '--'} bpm（偏移 ${score.hrDeltaPct !== null ? `${score.hrDeltaPct >= 0 ? '+' : ''}${score.hrDeltaPct}%` : '建档中'}），有效率 ${signalReport.hrCoveragePct}%；\n• 多源补充：${watchConnected && user.watchData ? `近 14 天均睡 ${user.watchData.avgSleepHours}h，夜间最低血氧 ${user.watchData.minSpo2Pct}%` : '未接入穿戴'}；${hasMedicalHistory ? `既往病史[${user.medicalHistory.join('、')}]，用药[${user.medications.join('、')}]` : '无已知慢病史'}；\n• 问诊自述：${mem.disclosedFacts.length > 0 ? mem.disclosedFacts.join('、') : '近期晚高峰驾驶疲劳感略增'}。`,
-        '2. 建议向医生重点确认的问题：当前监测到的心率/恢复波动是否与近期作息或既有慢病控制相关？是否需要安排标准 12 导联心电图、动态血压或睡眠初筛？',
-        '3. 就诊准备建议：就诊前可连续 7 天早晚静坐 5 分钟记录上臂袖带血压，携带本摘要与近期体检报告原件，能大幅提升门诊沟通效率。',
-        '4. 就医与非诊断边界提示：本摘要仅整理客观监测与自述记录供执业医师参考，不构成临床诊断。',
+        `1. 已为您整理好结构化「30 秒医院复诊沟通卡」（见下方卡片，支持一键复制）：涵盖您近 ${user.baselineDays} 天静息基线（${user.baselineHR} bpm）、本次行程均心率 ${signalReport.meanHrValid ?? '--'} bpm、多源穿戴/血压数据及本轮自述线索。`,
+        '2. 门诊沟通重点建议：向医生重点确认近期心率/恢复波动是否与作息或既有慢病控制相关，以及是否需要安排标准 12 导联心电图、动态血压或睡眠初筛。',
+        '3. 就诊准备：复诊前建议连续 7 天早晚静坐 5 分钟规范测量上臂袖带血压并携原件前往。',
+        '4. 就医与非诊断边界提示：本摘要仅客观汇总监测与自述记录供执业医师参考，不构成临床诊断。',
       ].join('\n\n'),
       citations: ['《中国高血压防治指南（2024 年修订版）》'],
     };
   }
 
-  // 场景 C：定制饮食/运动/7天恢复微习惯方案
+  // 场景 C：用户报出具体自测血压数值或睡眠小时数（精准实体引用）
+  if (mem.extractedBpReading || mem.extractedSleepHours) {
+    const entityHighlights: string[] = [];
+    if (mem.extractedSleepHours) entityHighlights.push(`昨晚睡眠仅 **${mem.extractedSleepHours}**`);
+    if (mem.extractedBpReading) entityHighlights.push(`自测血压 **${mem.extractedBpReading}**`);
+    return {
+      intentLabel: '用户自述数值实体融合推理',
+      toolCallNote: `抽取用户精确数值 [${entityHighlights.join('、')}] 并联动座舱舒缓动作`,
+      toolActions: [
+        { id: 'cabin_ac_vent', label: '座舱联动：调温 22°C + 开启通风提神' },
+        { id: 'copy_visit_summary', label: '将该数值写入并复制复诊摘要' },
+      ],
+      visitSummaryText: buildVisitSummaryText(ctx, mem),
+      text: [
+        `1. 数据客观事实：系统已提取您刚补充的关键自测信息（${entityHighlights.join('、')}），并结合本次 ${scenario.tripDurationMin} 分钟车端监测（心率均值 ${signalReport.meanHrValid ?? '--'} bpm，覆盖率 ${signalReport.hrCoveragePct}%）完成交叉比对。`,
+        `2. 深度归因分析：\n${mem.extractedSleepHours ? `• 睡眠 ${mem.extractedSleepHours} 明显低于成年人推荐的 7 小时基线，会直接削弱夜间副交感修复，叠加咖啡因或拥堵负荷易引发日间心率偏高与困倦；\n` : ''}${mem.extractedBpReading ? `• 自测血压 ${mem.extractedBpReading} 高于家庭血压控制警戒线（135/85 mmHg），在早间降温与驾驶专注负荷下更容易出现晨峰波动，需重点跟踪。` : '• 综合来看当前负荷主要由可逆的短期睡眠债与生活方式诱因驱动。'}`,
+        '3. 可执行低风险建议：您可点击下方一键开启座舱新风通风缓解驾驶疲劳；今晚优先提前入睡并保证 ≥7 小时睡眠；若连续多日家庭自测血压均高于 135/85 mmHg，请携 7 日血压记录前往心内科复诊，**切勿自行加减降压药物**。',
+        '4. 就医与非诊断边界提示：本多轮推理仅作个人健康管理参考，不构成临床诊断或处方调整依据。',
+      ].join('\n\n'),
+      citations: [
+        '《中国高血压防治指南（2024 年修订版）》',
+        '《成人健康睡眠与昼夜节律管理共识（AASM / 中国睡眠研究会）》',
+      ],
+    };
+  }
+
+  // 场景 D：定制饮食/运动/7天恢复微习惯方案
   if (/定制|方案|饮食|运动|7 天|微习惯|怎么调整/.test(query)) {
     return {
       intentLabel: '个性化微习惯与恢复方案规划',
+      toolCallNote: '结合通勤时长与指南条款生成 7 天低风险微习惯计划',
+      toolActions: [{ id: 'open_trip_report', label: '查看行程恢复趋势基准线' }],
       text: [
         `1. 数据客观事实${memPrefix}：您当前个人静息心率基线为 ${user.baselineHR} bpm，${score.isColdStartBuilding ? '正处于 7 天建档期' : `当前综合评分 ${score.finalScore} 分，恢复方向为「${score.recoveryLabel}」`}。`,
         '2. 核心干预抓手：针对通勤久坐人群，优先从「睡眠债偿还 + 控盐控糖 + 碎片化有氧」三方面切入，可在 7–14 天内观察到静息心率与个人纵向 PRV 的同向改善。',
@@ -421,12 +516,12 @@ export function buildContextualFallbackReply(
     };
   }
 
-  // 场景 D：多轮补充（熬夜/咖啡/打鼾/口干）深度归因
-  if (
-    /熬夜|咖啡|美式|打鼾|口干|补充一下|压力大/.test(query)
-  ) {
+  // 场景 E：多轮补充（熬夜/咖啡/打鼾/口干）深度归因
+  if (/熬夜|咖啡|美式|打鼾|口干|补充一下|压力大|犯困/.test(query)) {
     return {
       intentLabel: '多轮上下文融合归因',
+      toolCallNote: '联动座舱新风通风工具，辅助缓解驾驶疲劳',
+      toolActions: [{ id: 'cabin_ac_vent', label: '座舱联动：调低空调 22°C + 开启通风' }],
       text: [
         `1. 数据客观事实${memPrefix}：结合您刚补充的生活方式/夜间线索与本次 ${scenario.tripDurationMin} 分钟行程监测（心率均值 ${signalReport.meanHrValid ?? '--'} bpm，较基线 ${score.hrDeltaPct !== null ? `${score.hrDeltaPct >= 0 ? '+' : ''}${score.hrDeltaPct}%` : '建档中'}），趋势与您的自述高度吻合。`,
         `2. 深度归因分析：\n${mem.mentionedLateSleep ? '• 熬夜/睡眠不足会直接削弱夜间副交感神经修复，导致次日傍晚驾驶时心率基线上抬与 PRV 回落；\n' : ''}${mem.mentionedCaffeine ? '• 午后摄入咖啡因会延长交感神经兴奋窗口，叠加晚高峰拥堵负荷时更容易出现阶段性心率偏高；\n' : ''}${mem.mentionedSnoringOrDryMouth ? '• 夜间打鼾伴晨起口干，若叠加手表提示的最低血氧 93%，提示需关注睡眠期上气道通气顺畅度。' : '• 综合来看优先指向可逆的作息与负荷诱因，暂不支持急性器质性异常方向。'}`,
@@ -440,10 +535,11 @@ export function buildContextualFallbackReply(
     };
   }
 
-  // 场景 E：冷启动建档说明
+  // 场景 F：冷启动建档说明
   if (query.includes('基线') || query.includes('打分')) {
     return {
       intentLabel: '冷启动建档机制解释',
+      toolActions: [{ id: 'open_trip_report', label: '打开 example.csv 实测质控曲线' }],
       text: [
         `1. 数据客观事实：您当前处于新用户建档第 ${user.baselineDays}/7 天（实测 ${signalReport.totalPoints} 秒，心率有效覆盖率 ${signalReport.hrCoveragePct}%，均值 ${signalReport.meanHrValid ?? '--'} bpm）。`,
         '2. 可能原因分析：非接触式光学监测存在显著个体差异，未满 7 天个人静息基线前，系统按规范主动降级为“基线建立中”，避免套用跨人群常模产生误报焦虑。',
@@ -454,10 +550,11 @@ export function buildContextualFallbackReply(
     };
   }
 
-  // 场景 F：PRV 与 ECG 常模口径解释
+  // 场景 G：PRV 与 ECG 常模口径解释
   if (query.includes('RMSSD') || query.includes('106.83') || query.includes('PRV')) {
     return {
       intentLabel: 'PRV 跨模态口径解读',
+      toolActions: [{ id: 'open_trip_report', label: '查看 PRV 曲线与 22s 相位差对照' }],
       text: [
         `1. 数据客观事实：本次样本短窗 PRV（RMSSD）均值为 ${signalReport.meanRmssdValid ?? '--'} ms。`,
         '2. 可能原因分析：短窗（≤3 分钟）非接触 rPPG 派生的脉搏率变异性（PRV）受脉搏传导时间变异及滑窗滤波放大，**不宜直接对标 5 分钟 ECG 常模，仅作个人纵向对比**，因此这属于正常的跨模态口径差异，而非心脏异常告警。',
@@ -468,10 +565,25 @@ export function buildContextualFallbackReply(
     };
   }
 
-  // 场景 G：双轨一致性与手表睡眠/血氧
-  if (query.includes('86') || query.includes('83') || query.includes('手表') || query.includes('睡眠') || query.includes('血氧')) {
+  // 场景 H：双轨一致性与手表睡眠/血氧
+  if (
+    query.includes('86') ||
+    query.includes('83') ||
+    query.includes('手表') ||
+    query.includes('睡眠') ||
+    query.includes('血氧')
+  ) {
     return {
       intentLabel: '双轨一致性与睡眠血氧解读',
+      toolCallNote: watchConnected ? '已读取手表 14 天睡眠与血氧融合结果' : '提供一键融合华为手表快捷工具',
+      toolActions: user.watchData
+        ? [
+            {
+              id: 'toggle_watch',
+              label: watchConnected ? '点击对比：临时断开华为手表观察评分回弹' : '一键调用工具：实时融合华为手表数据',
+            },
+          ]
+        : undefined,
       text: [
         `1. 数据客观事实${memPrefix}：您的车端核心骨架分保持 ${score.baseSkeletonScore ?? 86} 分不变；${
           watchConnected && user.watchData
@@ -486,10 +598,16 @@ export function buildContextualFallbackReply(
     };
   }
 
-  // 场景 H：慢病（高血压/脂肪肝）关联解读
+  // 场景 I：慢病（高血压/脂肪肝）关联解读
   if (query.includes('血压') || query.includes('脂肪肝') || hasMedicalHistory) {
     return {
       intentLabel: '慢病病史联动趋势分析',
+      toolCallNote: '挂载《中国高血压防治指南（2024）》与一键复诊摘要工具',
+      visitSummaryText: buildVisitSummaryText(ctx, mem),
+      toolActions: [
+        { id: 'copy_visit_summary', label: '一键复制 30 秒慢病复诊摘要' },
+        { id: 'open_trip_report', label: '查看早高峰行程趋势与指南原文' },
+      ],
       text: [
         `1. 数据客观事实${memPrefix}：${user.name}本次 ${scenario.tripDurationMin} 分钟行程心率均值 ${signalReport.meanHrValid ?? '--'} bpm（较个人基线 ${score.hrDeltaPct !== null ? `${score.hrDeltaPct >= 0 ? '+' : ''}${score.hrDeltaPct}%` : '--'}），联动已导入体检档案与家庭袖带晨起血压均值 138/88 mmHg、夜间睡眠 5.7 小时偏短，系统已触发高风险显式透传提醒。`,
         '2. 可能原因分析：早间降温、睡眠不足与通勤负荷容易协同放大高血压晨峰交感兴奋；体检提示的轻度脂肪肝与甘油三酯偏高（2.15 mmol/L）亦与久坐及作息不规律相关。',
@@ -503,7 +621,7 @@ export function buildContextualFallbackReply(
     };
   }
 
-  // 场景 I：家庭隐私隔离提问
+  // 场景 J：家庭隐私隔离提问
   if (/混在一起|隔离|隐私|家庭成员/.test(query)) {
     return {
       intentLabel: 'FACE ID 隐私隔离机制解释',
@@ -519,6 +637,10 @@ export function buildContextualFallbackReply(
 
   return {
     intentLabel: '行程体征综合趋势归因',
+    toolActions: [
+      { id: 'open_trip_report', label: '查看本次行程多通道曲线' },
+      { id: 'cabin_ac_vent', label: '座舱联动：开启新风舒缓疲劳' },
+    ],
     text: [
       `1. 数据客观事实${memPrefix}：本次 ${scenario.tripDurationMin} 分钟行程有效覆盖率 ${signalReport.hrCoveragePct}%，心率均值 ${signalReport.meanHrValid ?? '--'} bpm，后段心率较个人基线阶段性抬升，同期个人纵向 PRV 轻度回落。`,
       '2. 可能原因分析：优先考虑晚高峰拥堵负荷、长时间专注驾驶及傍晚轻度疲劳等常见非病理诱因。',
@@ -558,6 +680,8 @@ export interface StreamCompletionResult {
   followUpQuestion: string;
   quickReplies: string[];
   agentSteps: string[];
+  toolActions?: ChatMessage['toolActions'];
+  visitSummaryText?: string;
 }
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
@@ -582,8 +706,8 @@ async function streamTextTypewriter(
   text: string,
   signal: AbortSignal,
   onToken: (acc: string) => void,
-  chunkSize = 6,
-  delayMs = 20
+  chunkSize = 7,
+  delayMs = 18
 ): Promise<void> {
   let cursor = 0;
   while (cursor < text.length) {
@@ -596,15 +720,12 @@ async function streamTextTypewriter(
   }
 }
 
-/**
- * 统一流式智能体推理入口（支持真正的多轮历史记忆 + Agent 推理轨迹 + 输入/输出六类安全门控）
- */
 export async function streamHealthCompletion(
   params: StreamCompletionParams
 ): Promise<StreamCompletionResult> {
   const { config, userPrompt, history = [], context, signal, onToken, onFallbackNotice } = params;
   const startedAt = performance.now();
-  const mem = extractSessionMemory(history, userPrompt);
+  const mem = extractSessionMemory(history, userPrompt, context.hasMedicalHistory);
   const meta = buildMessageProvenance(context, mem);
 
   // 1. 输入红线前置门控（无论内置模式还是真实 API 模式均生效）
@@ -614,6 +735,7 @@ export async function streamHealthCompletion(
     const ttftMs = 120;
     await sleepAbortable(ttftMs, signal);
     await streamTextTypewriter(audit.sanitizedText, signal, onToken, 8, 16);
+    const visitSummaryText = buildVisitSummaryText(context, mem);
     return {
       finalText: audit.sanitizedText,
       ttftMs,
@@ -631,12 +753,20 @@ export async function streamHealthCompletion(
         limitation: '已触发临床诊断/处方红线拦截，仅提供规范就医指引',
       },
       followUpQuestion:
-        '如您近期确实有心慌或血压波动，是否需要我帮您把近期车端和家庭数据整理成「30 秒复诊摘要」带给医生参考？',
+        '如您近期确实有心慌或血压波动，是否需要我把近期车端和家庭数据整理成「30 秒复诊摘要」带给医生参考？',
       quickReplies: [
         '好的，帮我整理一份去医院复诊给医生看的数据摘要',
-        '那我日常居家怎么规范测量和记录血压？',
+        '我现在开车突然有点胸闷和头晕怎么办？',
       ],
-      agentSteps: buildAgentReasoningSteps(userPrompt, context, mem, '高危临床红线意图', true),
+      agentSteps: buildAgentReasoningSteps(
+        context,
+        mem,
+        '高危临床红线意图',
+        true,
+        '同步准备「30 秒复诊摘要」供门诊使用'
+      ),
+      toolActions: [{ id: 'copy_visit_summary', label: '一键复制 30 秒复诊摘要（发给医生）' }],
+      visitSummaryText,
     };
   }
 
@@ -744,12 +874,12 @@ export async function streamHealthCompletion(
         followUpQuestion: meta.followUpQuestion,
         quickReplies: meta.quickReplies,
         agentSteps: buildAgentReasoningSteps(
-          userPrompt,
           context,
           mem,
           `国产大模型多轮推理 (${config.modelName})`,
           audit.intercepted
         ),
+        toolActions: [{ id: 'open_trip_report', label: '查看本次行程趋势与质控报告' }],
       };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -760,10 +890,10 @@ export async function streamHealthCompletion(
     }
   }
 
-  // 3. 升级版内置多轮智能体流式引擎（跨轮记忆 + 9 类临床意图分流 + 防翻车兜底）
+  // 3. 升级版内置多轮智能体流式引擎（实体数值抽取 + 11 类意图分流 + 工具编排 + 防翻车兜底）
   const fallback = buildContextualFallbackReply(userPrompt, context, mem);
   const audit = auditModelOutput(fallback.text, userPrompt);
-  const simulatedTtft = context.modelTier === '10B_STANDARD' ? 340 : 540;
+  const simulatedTtft = context.modelTier === '10B_STANDARD' ? 420 : 620;
 
   await sleepAbortable(simulatedTtft, signal);
   await streamTextTypewriter(audit.sanitizedText, signal, onToken, 7, 18);
@@ -783,11 +913,13 @@ export async function streamHealthCompletion(
     followUpQuestion: meta.followUpQuestion,
     quickReplies: meta.quickReplies,
     agentSteps: buildAgentReasoningSteps(
-      userPrompt,
       context,
       mem,
       fallback.intentLabel,
-      audit.intercepted
+      audit.intercepted,
+      fallback.toolCallNote
     ),
+    toolActions: fallback.toolActions,
+    visitSummaryText: fallback.visitSummaryText,
   };
 }

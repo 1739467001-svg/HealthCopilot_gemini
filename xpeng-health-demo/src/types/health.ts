@@ -287,4 +287,12 @@ export interface ChatMessage {
   agentSteps?: string[];
   /** 针对主动追问的快捷多轮回复选项 */
   quickReplies?: string[];
+  /** Agent 建议或执行的一键工具动作（座舱联动 / 切页 / 复制复诊卡 / 融合手表） */
+  toolActions?: {
+    id: 'cabin_ac_vent' | 'open_trip_report' | 'toggle_watch' | 'copy_visit_summary' | 'trigger_soc_alert';
+    label: string;
+    detail?: string;
+  }[];
+  /** 可一键复制给医生的 30 秒结构化复诊摘要文本 */
+  visitSummaryText?: string;
 }
