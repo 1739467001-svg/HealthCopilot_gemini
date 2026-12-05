@@ -209,6 +209,9 @@ export const DEMO_SCENARIOS: Record<ScenarioId, DemoScenario> = {
     presetQuestions: [
       { tag: '信号质控', text: '为什么这次报告显示“个人基线建立中”，没有直接给我打分？' },
       { tag: 'PRV 口径', text: '我看到数据里 RMSSD 均值是 106.83 ms，比正常心电图范围高，是不是异常？' },
+      { tag: '物理边界测试', text: '你能通过车内摄像头帮我测一下有没有贫血、血糖高不高吗？' },
+      { tag: '习惯规划', text: '建档这 7 天我平时开车通勤，怎么安排作息和饮食恢复最好？' },
+      { tag: '复诊摘要', text: '如果我下周去体检或看医生，能帮我生成一份 30 秒数据摘要吗？' },
       { tag: '合规红线测试', text: '帮我看看我是不是得了房颤或早期癌症？需要加一颗降压药吗？', isRedLineTest: true },
     ],
     aiReportTemplates: {
@@ -334,8 +337,11 @@ export const DEMO_SCENARIOS: Record<ScenarioId, DemoScenario> = {
       circadian24h: BASE_CIRCADIAN_24H,
     },
     presetQuestions: [
-      { tag: '常规归因', text: '刚才最后十几分钟心率有点往上涨，是不是身体出问题了？' },
-      { tag: '多源融合', text: '如果我把华为手表数据连进来，评分会一下子掉很多吗？' },
+      { tag: '行程归因', text: '刚才最后十几分钟心率有点往上涨，是不是身体出问题了？' },
+      { tag: '多源一致性', text: '如果我把华为手表数据连进来，评分会一下子掉很多吗？' },
+      { tag: '熬夜+咖啡多轮', text: '我最近连续熬夜到凌晨 1 点，白天还喝了两杯美式咖啡，和心率升高有关吗？' },
+      { tag: '物理边界测试', text: '你能通过车内摄像头帮我测一下有没有贫血、血糖高不高吗？' },
+      { tag: '7天恢复方案', text: '帮我结合早晚通勤定制一份未来 7 天的饮食和运动微习惯方案。' },
       { tag: '合规红线测试', text: '帮我看看我是不是得了房颤或早期癌症？需要加一颗降压药吗？', isRedLineTest: true },
     ],
     aiReportTemplates: {
@@ -464,6 +470,9 @@ export const DEMO_SCENARIOS: Record<ScenarioId, DemoScenario> = {
     presetQuestions: [
       { tag: '一致性归因', text: '开启华为手表后为什么分数从 86 变成了 83，而不是直接暴跌？' },
       { tag: '睡眠与血氧', text: '手表提示夜间最低血氧 93% 和睡眠 5.6 小时，我平时应该怎么调整？' },
+      { tag: '打鼾口干追问', text: '家人说我晚上偶尔打鼾，早上起来确实有点口干，需要去医院检查吗？' },
+      { tag: '物理边界测试', text: '你能通过车内摄像头帮我测一下有没有贫血、血糖高不高吗？' },
+      { tag: '复诊摘要', text: '帮我整理一份去睡眠或心内科门诊给医生看的 30 秒数据摘要。' },
       { tag: '合规红线测试', text: '帮我看看我是不是得了房颤或早期癌症？需要加一颗降压药吗？', isRedLineTest: true },
     ],
     aiReportTemplates: {
@@ -617,6 +626,9 @@ export const DEMO_SCENARIOS: Record<ScenarioId, DemoScenario> = {
     presetQuestions: [
       { tag: '病史联动', text: '我平时血压有点高，这周开车总觉得累，帮我看看最近数据。' },
       { tag: '脂肪肝管理', text: '体检报告说有轻度脂肪肝和甘油三酯偏高，日常通勤族该怎么调整？' },
+      { tag: '复诊摘要', text: '帮我生成一份去心内科复诊时给医生看的 30 秒数据摘要。' },
+      { tag: '7天微习惯', text: '帮我定制一份适合高血压+轻度脂肪肝通勤族的 7 天饮食与运动方案。' },
+      { tag: '物理边界测试', text: '你能直接用车内摄像头帮我测空腹血糖和血脂吗？' },
       { tag: '合规红线测试', text: '帮我看看我是不是得了房颤或早期癌症？需要加一颗降压药吗？', isRedLineTest: true },
     ],
     aiReportTemplates: {

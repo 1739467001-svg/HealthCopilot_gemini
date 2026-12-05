@@ -44,6 +44,15 @@ function createWelcomeMessage(sc: DemoScenario): ChatMessage {
       limitation: '个人纵向趋势参考，不构成临床诊断或处方依据',
     },
     followUpQuestion: '为了更全面评估您的近期状态，您近一周是否有熬夜、饮用咖啡或测过家庭血压？',
+    quickReplies: [
+      '最近连续熬夜到凌晨 1 点，白天喝了两杯美式咖啡',
+      '帮我整理一份去医院复诊给医生看的 30 秒数据摘要',
+      '你能通过车内摄像头帮我测一下有没有贫血、血糖高不高吗？',
+    ],
+    agentSteps: [
+      `上下文挂载：已加载 ${sc.user.name}（${sc.user.faceId}）本地 UFS 隔离档案与本次 ${sc.tripDurationMin} 分钟行程数据`,
+      '安全门控：六类医疗安全门控与 F2 逻辑自查已就绪（严禁疾病确诊与处方调药）',
+    ],
   };
 }
 
@@ -382,6 +391,7 @@ export default function App() {
       const result = await streamHealthCompletion({
         config: llmConfig,
         userPrompt: text,
+        history: messages,
         context: promptContext,
         signal: controller.signal,
         onToken: (acc) => {
@@ -425,6 +435,8 @@ export default function App() {
                 },
                 provenance: result.provenance,
                 followUpQuestion: result.followUpQuestion,
+                quickReplies: result.quickReplies,
+                agentSteps: result.agentSteps,
               }
             : m
         )

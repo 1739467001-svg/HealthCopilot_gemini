@@ -283,4 +283,8 @@ export interface ChatMessage {
   };
   /** RFI B47 要求的主动追问缺失信息 */
   followUpQuestion?: string;
+  /** Agent 推理与本地工具检索链路（展示智能体编排过程） */
+  agentSteps?: string[];
+  /** 针对主动追问的快捷多轮回复选项 */
+  quickReplies?: string[];
 }

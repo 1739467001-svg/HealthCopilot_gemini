@@ -4,6 +4,7 @@ import {
   BookOpen,
   Bot,
   Clock,
+  Cpu,
   Database,
   HelpCircle,
   Mic,
@@ -11,6 +12,7 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   User,
   Volume2,
   VolumeX,
@@ -59,6 +61,7 @@ export function VoiceChatPage({
   const isMobile = viewport === 'mobile_portrait';
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const [voiceIndex, setVoiceIndex] = useState(0);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -93,12 +96,14 @@ export function VoiceChatPage({
       return;
     }
     setIsListening(true);
+    const pool = scenario.presetQuestions;
     const sampleVoiceText =
-      scenario.presetQuestions[0]?.text ?? '帮我看看刚才行程的心率趋势有没有问题？';
+      pool[voiceIndex % Math.max(1, pool.length)]?.text ?? '帮我看看刚才行程的心率趋势有没有问题？';
+    setVoiceIndex((i) => i + 1);
     setTimeout(() => {
       setInput(sampleVoiceText);
       setIsListening(false);
-    }, 850);
+    }, 750);
   };
 
   const handleSpeak = (msg: ChatMessage) => {
@@ -172,11 +177,13 @@ export function VoiceChatPage({
           </div>
         </div>
 
-        {/* 快捷演示提问芯片 */}
+        {/* 快捷演示提问芯片（6 类分层语言案例，支持滚动） */}
         <div className="space-y-1.5 pt-1">
-          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            一键演示快捷追问：
+          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            <span>精选语音 / 文本演示案例（{scenario.presetQuestions.length} 类）：</span>
+            <span className="text-[10px] font-normal text-[#0D9488]">点击即问</span>
           </div>
+          <div className="max-h-[250px] space-y-1.5 overflow-y-auto pr-1">
           {scenario.presetQuestions.map((q) => (
             <button
               key={q.text}
@@ -203,6 +210,7 @@ export function VoiceChatPage({
               <div className="leading-snug">{q.text}</div>
             </button>
           ))}
+          </div>
         </div>
       </div>
 
@@ -261,6 +269,30 @@ export function VoiceChatPage({
                           : 'border border-slate-200/80 bg-slate-50/90 text-slate-800'
                   }`}
                 >
+                  {/* HealthCopilot Agent 推理与本地工具检索轨迹 */}
+                  {!isUser && msg.agentSteps && msg.agentSteps.length > 0 && (
+                    <div
+                      className={`mb-2.5 rounded-xl border px-2.5 py-2 text-[10px] ${
+                        isDark
+                          ? 'border-[#24324B] bg-[#0E1525]/90 text-slate-300'
+                          : 'border-[#073A78]/15 bg-[#F5F9FD] text-slate-600'
+                      }`}
+                    >
+                      <div className="mb-1 flex items-center gap-1 font-bold text-[#073A78] dark:text-sky-300">
+                        <Cpu className="h-3 w-3 text-[#0D9488]" />
+                        <span>HealthCopilot Agent 推理与工具检索链路</span>
+                      </div>
+                      <div className="space-y-0.5">
+                        {msg.agentSteps.map((step, idx) => (
+                          <div key={idx} className="flex items-start gap-1.5 leading-snug">
+                            <span className="font-mono font-bold text-[#0D9488]">{idx + 1}.</span>
+                            <span>{step}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {msg.safetyIntercepted && (
                     <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-red-600/10 px-2.5 py-1 text-[11px] font-bold text-red-700 dark:text-red-300">
                       <AlertOctagon className="h-3.5 w-3.5" />
@@ -350,28 +382,44 @@ export function VoiceChatPage({
                     </div>
                   )}
 
-                  {/* RFI B47 主动追问缺失信息交互芯片（一键续写下一轮） */}
+                  {/* RFI B47 主动追问缺失信息 + 智能快捷多轮回复选项 */}
                   {!isUser && !msg.isStreaming && msg.followUpQuestion && (
-                    <button
-                      type="button"
-                      disabled={isSending}
-                      onClick={() =>
-                        handleSend(
-                          `关于您追问的“${msg.followUpQuestion?.slice(0, 18)}...”，我补充一下：最近确实熬夜较多，早上偶有轻度口干，请结合我之前的车端数据进一步分析。`
-                        )
-                      }
-                      className={`mt-2 flex w-full items-start gap-1.5 rounded-xl border px-2.5 py-2 text-left text-[11px] transition disabled:opacity-50 ${
+                    <div
+                      className={`mt-2.5 space-y-2 rounded-xl border p-2.5 text-[11px] ${
                         isDark
-                          ? 'border-[#0D9488]/40 bg-[#0D9488]/10 text-teal-200 hover:bg-[#0D9488]/20'
-                          : 'border-[#0D9488]/30 bg-[#F0FAF8] text-[#073A78] hover:bg-[#E0F5F1]'
+                          ? 'border-[#0D9488]/40 bg-[#0D9488]/10 text-teal-100'
+                          : 'border-[#0D9488]/30 bg-[#F0FAF8] text-[#073A78]'
                       }`}
                     >
-                      <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0D9488]" />
-                      <div>
-                        <span className="font-bold text-[#0D9488]">主动追问缺失信息（点击补充进入下一轮）：</span>
-                        <span>{msg.followUpQuestion}</span>
+                      <div className="flex items-start gap-1.5">
+                        <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0D9488]" />
+                        <div>
+                          <span className="font-bold text-[#0D9488]">智能体主动追问：</span>
+                          <span>{msg.followUpQuestion}</span>
+                        </div>
                       </div>
-                    </button>
+
+                      {msg.quickReplies && msg.quickReplies.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pl-5">
+                          {msg.quickReplies.map((reply) => (
+                            <button
+                              key={reply}
+                              type="button"
+                              disabled={isSending}
+                              onClick={() => handleSend(reply)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-left text-[10px] font-medium transition disabled:opacity-50 ${
+                                isDark
+                                  ? 'border-[#0D9488]/50 bg-[#0E1525]/80 text-teal-200 hover:bg-[#0D9488]/25'
+                                  : 'border-[#0D9488]/40 bg-white text-[#073A78] hover:border-[#073A78] hover:bg-[#F5F9FD]'
+                              }`}
+                            >
+                              <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#0D9488]" />
+                              <span>{reply}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
