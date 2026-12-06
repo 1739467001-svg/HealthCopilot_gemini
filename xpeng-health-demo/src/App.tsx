@@ -537,20 +537,9 @@ export default function App() {
         onSelectScenario={handleSelectScenario}
         drivingMode={drivingMode}
         onChangeDrivingMode={handleChangeDrivingMode}
-        watchConnected={effectiveWatchConnected}
-        watchAvailable={watchAvailable}
-        onToggleWatch={() => {
-          setWatchConnected((v) => !v);
-          setWatchOfflineDays(0);
-        }}
         viewport={viewport}
         onChangeViewport={setViewport}
         modelTier={modelTier}
-        onChangeModelTier={(nextTier) => {
-          setModelTier(nextTier);
-          setStreamingFactsPreview(null);
-          setLastTtftMs(scenario.aiReportTemplates[nextTier].latencyMs);
-        }}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         inspectorOpen={inspectorOpen}
@@ -602,7 +591,6 @@ export default function App() {
               viewport={viewport}
               theme={theme}
               profileSwitchToast={profileSwitchToast}
-              onSelectScenario={handleSelectScenario}
               onSelectRfiCombo={handleSelectRfiCombo}
               onNavigate={setActiveTab}
             />
@@ -686,10 +674,16 @@ export default function App() {
         theme={theme}
       />
 
-      {/* 右上角：国产大模型 API 设置与连通性测试弹窗 */}
+      {/* 右上角：端侧模型档位与国产大模型 API 设置弹窗 */}
       <LLMSettingsModal
         open={llmSettingsOpen}
         config={llmConfig}
+        modelTier={modelTier}
+        onChangeModelTier={(nextTier) => {
+          setModelTier(nextTier);
+          setStreamingFactsPreview(null);
+          setLastTtftMs(scenario.aiReportTemplates[nextTier].latencyMs);
+        }}
         theme={theme}
         onClose={() => setLlmSettingsOpen(false)}
         onSave={setLlmConfig}

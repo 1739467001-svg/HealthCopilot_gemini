@@ -26,7 +26,8 @@ export function RfiModulesMatrix({
   viewport,
   theme,
 }: RfiModulesMatrixProps) {
-  const [expanded, setExpanded] = useState(true);
+  // 默认折叠，保持首页极简高级感；汇报 RFI 11 大模块边界时一键展开
+  const [expanded, setExpanded] = useState(false);
   const [filter, setFilter] = useState<FilterKey>('all');
   const isDark = theme === 'dark';
   const isMobile = viewport === 'mobile_portrait';

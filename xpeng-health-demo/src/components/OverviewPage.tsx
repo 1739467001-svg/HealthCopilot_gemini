@@ -12,7 +12,6 @@ import {
   ShieldAlert,
   Sparkles,
   Stethoscope,
-  UserCheck,
   Wind,
 } from 'lucide-react';
 import { AnimatedNumber } from './AnimatedNumber';
@@ -25,7 +24,6 @@ import type {
   FaceProfileMode,
   HealthModuleCard,
   NavTab,
-  ScenarioId,
   ThemeMode,
   ViewportMode,
 } from '../types/health';
@@ -44,7 +42,6 @@ interface OverviewPageProps {
   viewport: ViewportMode;
   theme: ThemeMode;
   profileSwitchToast: string | null;
-  onSelectScenario: (id: ScenarioId) => void;
   onSelectRfiCombo: (combo: RfiComboKey) => void;
   onNavigate: (tab: NavTab) => void;
 }
@@ -58,11 +55,7 @@ const MODULE_ICONS: Record<HealthModuleCard['id'], typeof HeartPulse> = {
   chronic_special: Stethoscope,
 };
 
-const PASSENGER_SHORTCUTS: { faceId: string; name: string; role: string; targetScenario: ScenarioId }[] = [
-  { faceId: 'FACE_ID_01', name: '张先生 (S1)', role: '新用户 1/7天', targetScenario: 'S1' },
-  { faceId: 'FACE_ID_02', name: '周女士 (S2/S3)', role: '主驾 18天', targetScenario: 'S2' },
-  { faceId: 'FACE_ID_03', name: '李先生 (S4)', role: '慢病增强 24天', targetScenario: 'S4' },
-];
+
 
 export function OverviewPage({
   scenario,
@@ -78,7 +71,6 @@ export function OverviewPage({
   viewport,
   theme,
   profileSwitchToast,
-  onSelectScenario,
   onSelectRfiCombo,
   onNavigate,
 }: OverviewPageProps) {
@@ -133,37 +125,11 @@ export function OverviewPage({
               </span>
             )}
 
-            {isFamilyMode ? (
+            {isFamilyMode && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#073A78]/10 px-3 py-1 text-xs font-semibold text-[#073A78] dark:bg-sky-500/15 dark:text-sky-300">
                 <Lock className="h-3 w-3" />
                 独立 UFS 家庭成员档案 · 与主驾数据严格隔离
               </span>
-            ) : (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="hidden items-center gap-1 text-[11px] font-medium text-slate-400 md:flex">
-                  <UserCheck className="h-3.5 w-3.5 text-[#0D9488]" />
-                  演示档案：
-                </span>
-                {PASSENGER_SHORTCUTS.map((p) => {
-                  const active = scenario.user.faceId === p.faceId;
-                  return (
-                    <button
-                      key={p.faceId}
-                      type="button"
-                      onClick={() => onSelectScenario(p.targetScenario)}
-                      className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
-                        active
-                          ? 'border-[#073A78] bg-[#073A78] text-white shadow-sm'
-                          : isDark
-                            ? 'border-[#24324B] bg-[#0E1525] text-slate-300 hover:border-slate-500'
-                            : 'border-[#E6E3DC] bg-[#F7F6F2] text-slate-600 hover:border-[#073A78]/50 hover:bg-white'
-                      }`}
-                    >
-                      <span>{p.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
             )}
           </div>
 

@@ -104,9 +104,9 @@ export function TechInspector({
         className="fixed inset-0 z-30 bg-slate-950/25 backdrop-blur-[1px] xl:hidden"
       />
 
-      {/* 右侧独立滑出抽屉，随顶栏收起自动贴顶且不挤变形 16:9 车机舞台 */}
+      {/* 右侧独立滑出抽屉，随单行顶栏收起自动贴顶且不挤变形 16:9 车机舞台 */}
       <aside
-        className={`fixed bottom-0 right-0 ${presenterCollapsed ? 'top-0' : 'top-[92px]'} z-40 flex w-[405px] max-w-[92vw] flex-col border-l shadow-2xl transition-all ${
+        className={`fixed bottom-0 right-0 ${presenterCollapsed ? 'top-0' : 'top-[56px]'} z-40 flex w-[405px] max-w-[92vw] flex-col border-l shadow-2xl transition-all ${
           isDark
             ? 'border-[#24324B] bg-[#0E1525] text-slate-100'
             : 'border-[#E6E3DC] bg-[#F7F6F2] text-slate-900'

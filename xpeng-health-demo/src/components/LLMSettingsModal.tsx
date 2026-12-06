@@ -17,11 +17,13 @@ import {
   saveLLMConfig,
   testLLMConnection,
 } from '../services/llmService';
-import type { LLMConfig, LLMProviderPreset, ThemeMode } from '../types/health';
+import type { LLMConfig, LLMProviderPreset, ModelTier, ThemeMode } from '../types/health';
 
 interface LLMSettingsModalProps {
   open: boolean;
   config: LLMConfig;
+  modelTier: ModelTier;
+  onChangeModelTier: (tier: ModelTier) => void;
   theme: ThemeMode;
   onClose: () => void;
   onSave: (next: LLMConfig) => void;
@@ -30,6 +32,8 @@ interface LLMSettingsModalProps {
 export function LLMSettingsModal({
   open,
   config,
+  modelTier,
+  onChangeModelTier,
   theme,
   onClose,
   onSave,
@@ -109,6 +113,35 @@ export function LLMSettingsModal({
         </div>
 
         <div className="mt-4 space-y-4 text-xs">
+          {/* 端侧模型规格档位 */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 px-3 py-2 dark:border-slate-700">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">端侧模型规格档位</span>
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => onChangeModelTier('10B_STANDARD')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  modelTier === '10B_STANDARD'
+                    ? 'bg-[#073A78] text-white shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                }`}
+              >
+                标配 ≤10B（XCCP2.0）
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeModelTier('30B_PRO')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  modelTier === '30B_PRO'
+                    ? 'bg-[#073A78] text-white shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                }`}
+              >
+                拓展 ≤30B
+              </button>
+            </div>
+          </div>
+
           {/* 模式切换 */}
           <div className="grid grid-cols-2 gap-2.5">
             <button

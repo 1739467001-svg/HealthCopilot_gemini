@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Code2,
   FileText,
   FileUp,
@@ -71,6 +73,7 @@ export function TrendsSourcesPage({
   const isMobile = viewport === 'mobile_portrait';
   const [period, setPeriod] = useState<PeriodKey>('daily');
   const [showWatchJson, setShowWatchJson] = useState(false);
+  const [showDeviceMatrix, setShowDeviceMatrix] = useState(false);
 
   // 体检报告 PDF 模拟解析弹窗状态
   const [modalOpen, setModalOpen] = useState(false);
@@ -554,23 +557,33 @@ export function TrendsSourcesPage({
         </div>
       </div>
 
-      {/* RFI 全品类多源穿戴与家用体检设备接入矩阵（直击 E10–E18） */}
+      {/* RFI 全品类多源穿戴与家用体检设备接入矩阵（默认折叠，按需展开） */}
       <section className={`rounded-2xl border p-4 ${cardSurface}`}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-[#073A78] px-2 py-0.5 text-[10px] font-bold text-white">
               RFI 多源生态 · E10–E18
             </span>
             <h3 className="text-sm font-bold text-[#073A78] dark:text-white">
-              支持接入的穿戴设备与家用体检设备矩阵
+              支持 8 大类穿戴与家用体检设备（已联调 3 类 · 协议可扩展 5 类）
             </h3>
           </div>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            统一通过手机中转 / Health Connect / BLE 协议标准化入库
-          </span>
+          <button
+            type="button"
+            onClick={() => setShowDeviceMatrix((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              isDark
+                ? 'border-[#24324B] bg-[#0E1525] text-sky-300 hover:bg-slate-800'
+                : 'border-[#E6E3DC] bg-[#F7F6F2] text-[#073A78] hover:bg-slate-100'
+            }`}
+          >
+            <span>{showDeviceMatrix ? '收起设备清单' : '展开设备矩阵'}</span>
+            {showDeviceMatrix ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
         </div>
 
-        <div className={`grid gap-2.5 ${isMobile ? 'grid-cols-1' : 'grid-cols-2 lg:grid-cols-4'}`}>
+        {showDeviceMatrix && (
+        <div className={`mt-3.5 grid gap-2.5 ${isMobile ? 'grid-cols-1' : 'grid-cols-2 lg:grid-cols-4'}`}>
           {RFI_DEVICE_ECOSYSTEM.map((dev) => {
             const isDemo = dev.status === 'connected_demo';
             return (
@@ -612,6 +625,7 @@ export function TrendsSourcesPage({
             );
           })}
         </div>
+        )}
       </section>
 
       {/* 体检报告 PDF 模拟解析弹窗 */}
