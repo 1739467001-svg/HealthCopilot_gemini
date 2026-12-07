@@ -7,35 +7,78 @@ import type {
   LLMConfig,
   LLMProviderPreset,
   ModelTier,
+  SavedLLMProfile,
   SignalQualityReport,
   UserProfile,
 } from '../types/health';
 
 const STORAGE_KEY = 'healthcopilot_llm_config_v1';
+const PROFILES_STORAGE_KEY = 'healthcopilot_llm_profiles_v1';
 
 export const LLM_PROVIDER_PRESETS: Record<
   LLMProviderPreset,
-  { label: string; baseUrl: string; defaultModel: string; hint: string }
+  { label: string; shortLabel: string; baseUrl: string; defaultModel: string; hint: string }
 > = {
   qwen: {
     label: '通义千问 Qwen（阿里云 DashScope）',
+    shortLabel: '通义千问',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     defaultModel: 'qwen-plus',
-    hint: '推荐模型：qwen-plus / qwen-turbo / qwen2.5-7b-instruct',
+    hint: '推荐模型：qwen-plus / qwen-max / qwen-turbo / qwen2.5-7b-instruct',
   },
   deepseek: {
     label: 'DeepSeek（深度求索）',
+    shortLabel: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
     hint: '推荐模型：deepseek-chat / deepseek-reasoner',
   },
+  zhipu: {
+    label: '智谱 GLM（BigModel）',
+    shortLabel: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4-plus',
+    hint: '推荐模型：glm-4-plus / glm-4-air / glm-4-flash',
+  },
+  moonshot: {
+    label: '月之暗面 Kimi（Moonshot）',
+    shortLabel: 'Kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    defaultModel: 'moonshot-v1-8k',
+    hint: '推荐模型：moonshot-v1-8k / moonshot-v1-32k / kimi-k2-0711-preview',
+  },
+  doubao: {
+    label: '豆包大模型（火山引擎方舟 Ark）',
+    shortLabel: '豆包 Ark',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    defaultModel: 'doubao-1-5-pro-32k-250115',
+    hint: '推荐填写方舟推理接入点 ID（ep-xxx）或模型名 doubao-1-5-pro-32k',
+  },
+  siliconflow: {
+    label: '硅基流动 SiliconFlow（多模型聚合）',
+    shortLabel: '硅基流动',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'Qwen/Qwen2.5-7B-Instruct',
+    hint: '推荐模型：Qwen/Qwen2.5-7B-Instruct / deepseek-ai/DeepSeek-V3',
+  },
   custom: {
-    label: '自定义 OpenAI 兼容端点',
+    label: '自定义 OpenAI 兼容端点（Ollama / vLLM / 内网）',
+    shortLabel: '自定义/本地',
     baseUrl: 'http://localhost:11434/v1',
     defaultModel: 'qwen2.5:7b',
-    hint: '支持本地 Ollama / vLLM 或任意 OpenAI 协议兼容网关',
+    hint: '支持端侧本地 Ollama、vLLM、OneAPI 或医院/车厂私有推理网关',
   },
 };
+
+const VALID_PROVIDERS: LLMProviderPreset[] = [
+  'qwen',
+  'deepseek',
+  'zhipu',
+  'moonshot',
+  'doubao',
+  'siliconflow',
+  'custom',
+];
 
 export const DEFAULT_LLM_CONFIG: LLMConfig = {
   mode: 'fallback',
@@ -43,6 +86,7 @@ export const DEFAULT_LLM_CONFIG: LLMConfig = {
   baseUrl: LLM_PROVIDER_PRESETS.qwen.baseUrl,
   apiKey: '',
   modelName: LLM_PROVIDER_PRESETS.qwen.defaultModel,
+  temperature: 0.3,
 };
 
 export function loadLLMConfig(): LLMConfig {
@@ -51,19 +95,26 @@ export function loadLLMConfig(): LLMConfig {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_LLM_CONFIG;
     const parsed = JSON.parse(raw) as Partial<LLMConfig>;
+    const provider = VALID_PROVIDERS.includes(parsed.provider as LLMProviderPreset)
+      ? (parsed.provider as LLMProviderPreset)
+      : 'qwen';
+    const temp =
+      typeof parsed.temperature === 'number' && !Number.isNaN(parsed.temperature)
+        ? Math.min(1, Math.max(0, parsed.temperature))
+        : 0.3;
     return {
       mode: parsed.mode === 'api' ? 'api' : 'fallback',
-      provider:
-        parsed.provider === 'deepseek' || parsed.provider === 'custom' ? parsed.provider : 'qwen',
+      provider,
       baseUrl:
         typeof parsed.baseUrl === 'string' && parsed.baseUrl
           ? parsed.baseUrl
-          : DEFAULT_LLM_CONFIG.baseUrl,
+          : LLM_PROVIDER_PRESETS[provider].baseUrl,
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
       modelName:
         typeof parsed.modelName === 'string' && parsed.modelName
           ? parsed.modelName
-          : DEFAULT_LLM_CONFIG.modelName,
+          : LLM_PROVIDER_PRESETS[provider].defaultModel,
+      temperature: temp,
     };
   } catch {
     return DEFAULT_LLM_CONFIG;
@@ -77,6 +128,43 @@ export function saveLLMConfig(config: LLMConfig): void {
   } catch {
     // 忽略浏览器隐私模式存储限制
   }
+}
+
+export function loadSavedLLMProfiles(): SavedLLMProfile[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(PROFILES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedLLMProfile[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLLMProfile(profile: SavedLLMProfile): SavedLLMProfile[] {
+  const existing = loadSavedLLMProfiles();
+  const next = [profile, ...existing.filter((p) => p.id !== profile.id)].slice(0, 8);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // 忽略存储限制
+    }
+  }
+  return next;
+}
+
+export function deleteLLMProfile(id: string): SavedLLMProfile[] {
+  const next = loadSavedLLMProfiles().filter((p) => p.id !== id);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // 忽略存储限制
+    }
+  }
+  return next;
 }
 
 export function clearStoredApiKey(config: LLMConfig): LLMConfig {
@@ -798,7 +886,7 @@ export async function streamHealthCompletion(
             ...recentHistory,
             { role: 'user', content: userPrompt },
           ],
-          temperature: 0.3,
+          temperature: config.temperature ?? 0.3,
           stream: true,
         }),
         signal,

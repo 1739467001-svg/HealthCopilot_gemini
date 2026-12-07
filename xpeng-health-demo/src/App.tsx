@@ -9,6 +9,7 @@ import { loadLLMConfig, streamHealthCompletion } from './services/llmService';
 import { PresenterBar } from './components/PresenterBar';
 import { DeviceFrame, type SocActionRecord } from './components/DeviceFrame';
 import { OverviewPage } from './components/OverviewPage';
+import { RfiEvaluationPage } from './components/RfiEvaluationPage';
 import type { RfiComboKey } from './components/RfiConsistencySwitcher';
 import { TripReportPage } from './components/TripReportPage';
 import { TrendsSourcesPage } from './components/TrendsSourcesPage';
@@ -83,9 +84,11 @@ export default function App() {
   const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
 
-  // 行程报告重新生成 & 双向问答流式状态 + AbortController 防止切场景串台
+  // 行程报告重新生成、RFI B46 交叉评估 & 双向问答流式状态 + AbortController 防止切场景串台
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [streamingFactsPreview, setStreamingFactsPreview] = useState<string | null>(null);
+  const [rfiAiReview, setRfiAiReview] = useState<string | null>(null);
+  const [isReviewGenerating, setIsReviewGenerating] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     createWelcomeMessage(DEMO_SCENARIOS.S2),
   ]);
@@ -98,6 +101,7 @@ export default function App() {
 
   const chatAbortRef = useRef<AbortController | null>(null);
   const reportAbortRef = useRef<AbortController | null>(null);
+  const rfiAbortRef = useRef<AbortController | null>(null);
 
   const isFamilyMode = faceProfile === 'family_member';
   const scenario = isFamilyMode ? FAMILY_MEMBER_SCENARIO : DEMO_SCENARIOS[scenarioId];
@@ -119,6 +123,7 @@ export default function App() {
     return () => {
       chatAbortRef.current?.abort();
       reportAbortRef.current?.abort();
+      rfiAbortRef.current?.abort();
     };
   }, []);
 
@@ -140,9 +145,12 @@ export default function App() {
   const handleSelectScenario = (nextId: ScenarioId) => {
     chatAbortRef.current?.abort();
     reportAbortRef.current?.abort();
+    rfiAbortRef.current?.abort();
     setIsSending(false);
     setIsRegenerating(false);
+    setIsReviewGenerating(false);
     setStreamingFactsPreview(null);
+    setRfiAiReview(null);
 
     const nextScenario = DEMO_SCENARIOS[nextId];
     setFaceProfile('primary_driver');
@@ -163,9 +171,12 @@ export default function App() {
     if (nextFace === faceProfile) return;
     chatAbortRef.current?.abort();
     reportAbortRef.current?.abort();
+    rfiAbortRef.current?.abort();
     setIsSending(false);
     setIsRegenerating(false);
+    setIsReviewGenerating(false);
     setStreamingFactsPreview(null);
+    setRfiAiReview(null);
     setFaceProfile(nextFace);
 
     const targetScenario = nextFace === 'family_member' ? FAMILY_MEMBER_SCENARIO : DEMO_SCENARIOS[scenarioId];
@@ -351,6 +362,50 @@ export default function App() {
     } finally {
       if (reportAbortRef.current === controller) {
         setIsRegenerating(false);
+      }
+    }
+  };
+
+  const handleGenerateRfiReview = async () => {
+    rfiAbortRef.current?.abort();
+    const controller = new AbortController();
+    rfiAbortRef.current = controller;
+
+    setIsReviewGenerating(true);
+    setRfiAiReview('');
+
+    try {
+      const prompt = `请针对小鹏健康管家 RFI B46 一致性验收要求，基于当前乘员 ${effectiveUser.name}（建档 ${effectiveUser.baselineDays} 天，基线心率 ${effectiveUser.baselineHR} bpm，本次覆盖率 ${processedResult.report.hrCoveragePct}%）的四种输入组合（纯车端、车端+穿戴、车端+体检、车端+穿戴+体检），用 3 条简明专业要点（总计约 180 字）评估：1) 骨架分 S_base 锚点一致性与 ±10 分平滑阻尼表现；2) 穿戴/体检增量解锁边界；3) 合规红线与非诊断边界把控。`;
+      const result = await streamHealthCompletion({
+        config: llmConfig,
+        userPrompt: prompt,
+        context: promptContext,
+        signal: controller.signal,
+        onToken: (acc) => setRfiAiReview(acc),
+        onFallbackNotice: showFallbackToast,
+      });
+
+      setLastTtftMs(result.ttftMs);
+      setLastTotalMs(result.totalMs);
+      setRfiAiReview(result.finalText);
+      if (result.safetyIntercepted) {
+        setAuditLogs((prev) => [
+          createAuditEvent(
+            'output_gate',
+            result.matchedRedLines,
+            'RFI B46 一致性交叉评估',
+            'RFI 交叉评估输出触发合规校验改写'
+          ),
+          ...prev,
+        ]);
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setRfiAiReview(null);
+      }
+    } finally {
+      if (rfiAbortRef.current === controller) {
+        setIsReviewGenerating(false);
       }
     }
   };
@@ -593,6 +648,26 @@ export default function App() {
               profileSwitchToast={profileSwitchToast}
               onSelectRfiCombo={handleSelectRfiCombo}
               onNavigate={setActiveTab}
+            />
+          )}
+
+          {activeTab === 'rfi_eval' && (
+            <RfiEvaluationPage
+              user={effectiveUser}
+              signalReport={processedResult.report}
+              watchAvailable={watchAvailable}
+              watchConnected={effectiveWatchConnected}
+              hasMedicalHistory={effectiveHasMedical}
+              modelTier={modelTier}
+              llmConfig={llmConfig}
+              rfiAiReview={rfiAiReview}
+              isReviewGenerating={isReviewGenerating}
+              onGenerateRfiReview={handleGenerateRfiReview}
+              onSelectRfiCombo={handleSelectRfiCombo}
+              onTriggerExtremeHrDemo={() => handleChangeDrivingMode('extreme_hr')}
+              onOpenLlmSettings={() => setLlmSettingsOpen(true)}
+              viewport={viewport}
+              theme={theme}
             />
           )}
 

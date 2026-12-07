@@ -5,7 +5,7 @@ export type QuantTier = '3B_INT4' | '7B_INT4' | '10B_XCCP2';
 export type DrivingMode = 'normal_cruise' | 'high_load' | 'extreme_hr';
 export type FaceProfileMode = 'primary_driver' | 'family_member';
 export type ThemeMode = 'light' | 'dark';
-export type NavTab = 'overview' | 'trip_report' | 'trends_sources' | 'voice_chat';
+export type NavTab = 'overview' | 'rfi_eval' | 'trip_report' | 'trends_sources' | 'voice_chat';
 export type ScenarioId = 'S1' | 'S2' | 'S3' | 'S4';
 
 /** 单秒或采样生理时序数据点（完全兼容 example.csv） */
@@ -250,9 +250,16 @@ export interface DemoScenario {
   aiReportTemplates: Record<ModelTier, StructuredAIReport>;
 }
 
-/** 大模型运行配置（默认内置兜底模式，支持国产大模型 OpenAI 兼容 API） */
+/** 大模型运行配置（默认内置兜底模式，支持多家国产大模型 OpenAI 兼容 API 热切换） */
 export type LLMMode = 'fallback' | 'api';
-export type LLMProviderPreset = 'qwen' | 'deepseek' | 'custom';
+export type LLMProviderPreset =
+  | 'qwen'
+  | 'deepseek'
+  | 'zhipu'
+  | 'moonshot'
+  | 'doubao'
+  | 'siliconflow'
+  | 'custom';
 
 export interface LLMConfig {
   mode: LLMMode;
@@ -260,6 +267,17 @@ export interface LLMConfig {
   baseUrl: string;
   apiKey: string;
   modelName: string;
+  temperature?: number;
+}
+
+export interface SavedLLMProfile {
+  id: string;
+  name: string;
+  provider: LLMProviderPreset;
+  baseUrl: string;
+  apiKey: string;
+  modelName: string;
+  temperature?: number;
 }
 
 /** 问答对话消息 */

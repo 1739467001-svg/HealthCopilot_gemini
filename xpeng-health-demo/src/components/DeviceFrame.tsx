@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   LayoutDashboard,
+  ClipboardCheck,
   FileHeart,
   TrendingUp,
   MessageSquareHeart,
@@ -54,6 +55,7 @@ interface DeviceFrameProps {
 
 const NAV_ITEMS: { id: NavTab; label: string; shortLabel: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: '健康总览', shortLabel: '总览', icon: LayoutDashboard },
+  { id: 'rfi_eval', label: 'RFI 专项评测', shortLabel: 'RFI', icon: ClipboardCheck },
   { id: 'trip_report', label: '行程报告', shortLabel: '报告', icon: FileHeart },
   { id: 'trends_sources', label: '趋势与多源', shortLabel: '多源', icon: TrendingUp },
   { id: 'voice_chat', label: '健康问答', shortLabel: '问答', icon: MessageSquareHeart },
@@ -367,7 +369,7 @@ export function DeviceFrame({
 
           {/* 手机底部 Tab 栏 */}
           <nav
-            className={`grid grid-cols-4 border-t px-2 pb-4 pt-2 ${
+            className={`grid grid-cols-5 border-t px-2 pb-4 pt-2 ${
               isDark ? 'border-[#24324B] bg-[#162033]' : 'border-[#E6E3DC] bg-white'
             }`}
           >
